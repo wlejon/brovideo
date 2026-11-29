@@ -18,6 +18,30 @@ endfunction()
 
 brovideo_test(test_raw TIMEOUT 120)
 
+add_library(brovideo_c_headers_check STATIC test_c_headers.c)
+target_link_libraries(brovideo_c_headers_check PRIVATE brovideo)
+set_target_properties(brovideo_c_headers_check PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(brovideo_c_headers_check PRIVATE -std=c11 -Wall -Wextra -Werror)
+endif()
+
+add_executable(test_c_api test_c_api.c)
+target_link_libraries(test_c_api PRIVATE brovideo)
+set_target_properties(test_c_api PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(test_c_api PRIVATE -std=c11 -Wall -Wextra)
+endif()
+add_test(NAME test_c_api COMMAND test_c_api)
+set_tests_properties(test_c_api PROPERTIES TIMEOUT 120)
+
 # The VA-API encoder against ffmpeg (skipped, exit 77, without a VA encoder).
 # brodmabuf's GBM supplies the dmabuf frames.
 if(BROVIDEO_WITH_VAAPI)

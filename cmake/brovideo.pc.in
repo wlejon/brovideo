@@ -1,0 +1,11 @@
+prefix=@BROVIDEO_PC_PREFIX@
+libdir=@BROVIDEO_PC_LIBDIR@
+includedir=@BROVIDEO_PC_INCLUDEDIR@
+
+Name: brovideo
+Description: Zero-FFmpeg hardware video encode and decode library
+Version: @PROJECT_VERSION@
+Cflags: -I${includedir}
+Libs: -L${libdir} -lbrovideo
+Requires.private: @BROVIDEO_PC_REQUIRES_PRIVATE@
+Libs.private: @BROVIDEO_PC_LIBS_PRIVATE@

@@ -75,4 +75,16 @@ Environment: `BROVIDEO_HARDWARE=0` decodes in software,
 `BROVIDEO_VAAPI_DEVICE=/dev/dri/renderD129` picks the VA-API node,
 `BROVIDEO_VAAPI_DEBUG=1` logs the VA-API backend.
 
+## Embedding & Packaging
+
+`brovideo` exposes both a C++20 API (`brovideo/brovideo.h`) and a pure-C11 API (`brovideo/brovideo_c.h`), and installs CMake config files (`find_package(brovideo CONFIG REQUIRED)`), a relocatable `pkg-config` file (`brovideo.pc`), and an optional shared library (`-DBROVIDEO_BUILD_SHARED=ON`):
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j 4
+cmake --install build --prefix /opt/brovideo
+```
+
+See [`docs/embedding.md`](docs/embedding.md) and [`examples/`](examples/).
+
 MIT licensed.
