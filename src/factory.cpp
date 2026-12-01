@@ -138,10 +138,19 @@ std::unique_ptr<Encoder> create_encoder(const EncoderConfig& config, std::string
         if (err) *err = "encoder size is empty";
         return nullptr;
     }
+    const bool hdr = config.color == ColorSpace::Bt2100Pq;
+    if (hdr && config.codec != Codec::AV1 && config.codec != Codec::HEVC) {
+        if (err) *err = std::string("HDR (Bt2100Pq) is encoded as AV1 or HEVC, not ") + codec_name(config.codec);
+        return nullptr;
+    }
     std::string last;
     for (const Capability& c : capabilities()) {
         if (c.codec != config.codec || c.direction != Direction::Encode) continue;
         if (!c.hardware && !config.allow_software) continue;
+        if (hdr && c.backend != Backend::MediaFoundation) {
+            last = std::string("HDR (Bt2100Pq) is encoded by Media Foundation only, not ") + backend_name(c.backend);
+            continue;
+        }
         const detail::BackendOps* ops = ops_for(c.backend);
         if (!ops || !ops->create_encoder) continue;
         if (auto e = ops->create_encoder(config, c, &last)) return e;

@@ -13,6 +13,10 @@ enum class PixelFormat : uint8_t {
     NV12 = 1,   // Y: `height` rows of `stride` bytes; then at `uv_offset`,
                 // (height + 1) / 2 rows of `stride` bytes of interleaved U V
     BGRA8 = 2,  // 4 bytes per pixel in memory order B G R A
+    P010 = 3,   // NV12's layout in 16-bit little-endian samples, the 10 bits
+                // in the high ones: Y, `height` rows of `stride` bytes, then
+                // (height + 1) / 2 rows of interleaved U V. What a
+                // ColorSpace::Bt2100Pq encoder takes.
 };
 
 // ---- encoder input ---------------------------------------------------------------
@@ -47,7 +51,7 @@ struct Frame {
     int acquire_fence_fd = -1;  // sync_file; the content is ready when it signals (-1: ready). Not owned.
     const uint8_t* cpu = nullptr;
     uint32_t cpu_stride = 0;
-    PixelFormat cpu_format = PixelFormat::RGBA8;  // RGBA8 or BGRA8
+    PixelFormat cpu_format = PixelFormat::RGBA8;  // RGBA8 or BGRA8 (NV12 or P010: their own stride rules)
     void* d3d11 = nullptr;      // D3D11: optional ID3D11Texture2D* (RGBA8 or BGRA8) accompanying the frame
     int64_t pts_ns = 0;         // carried through to the packet unchanged
     // What differs from the previous frame given to this encoder (its

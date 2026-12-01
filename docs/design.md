@@ -62,7 +62,8 @@ bool supported(Codec, Direction);
 const Capability* best(Codec, Direction);
 std::string unavailable_reason(Codec, Direction);
 
-struct EncoderConfig { Codec codec; uint32_t width, height, fps = 60, bitrate_kbps = 20000;
+enum class ColorSpace : uint8_t { Bt709, Bt2100Pq };  // Bt2100Pq: HDR10, P010 frames, AV1/HEVC, MF
+struct EncoderConfig { Codec codec; ColorSpace color = Bt709; uint32_t width, height, fps = 60, bitrate_kbps = 20000;
                        bool allow_software = true; };
 class Encoder {
     bool encode(const Frame&, bool force_keyframe, const std::function<void()>& release,

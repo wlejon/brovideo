@@ -15,8 +15,16 @@ namespace brovideo {
 // stream: a keyframe, then predicted frames each referencing only the
 // picture before it, no B-frames, no reordering, one packet per frame out
 // of every encode() call, constant bitrate.
+// The colour a stream carries. Bt709: 8-bit SDR, BT.709 limited range.
+// Bt2100Pq: HDR10, 10-bit BT.2020 primaries and matrix with the PQ (SMPTE
+// ST 2084) transfer, limited range; its frames are P010, already in that
+// colour (the encoder converts nothing). AV1 and HEVC only, Media
+// Foundation only for now.
+enum class ColorSpace : uint8_t { Bt709 = 0, Bt2100Pq = 1 };
+
 struct EncoderConfig {
     Codec codec = Codec::H264;
+    ColorSpace color = ColorSpace::Bt709;
     uint32_t width = 0;        // the picture size; a frame of another size is scaled to it (Raw: refused)
     uint32_t height = 0;
     uint32_t fps = 60;         // for rate control: bits per frame = bitrate / fps

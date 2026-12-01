@@ -56,6 +56,7 @@ private:
     ComPtr<ICodecAPI> codec_api_;
     ComPtr<IMFMediaEventGenerator> events_;
     bool is_async_ = false;
+    bool hdr_ = false;  // ColorSpace::Bt2100Pq: P010 in, 10-bit BT.2020 PQ out
     DWORD in_id_ = 0;
     DWORD out_id_ = 0;
     bool provides_samples_ = false;

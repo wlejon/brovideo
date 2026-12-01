@@ -401,6 +401,98 @@ void test_reconfigure(Codec c) {
     }
 }
 
+// HDR (AV1, HEVC): P010 frames into a ColorSpace::Bt2100Pq encoder make a
+// 10-bit stream that says BT.2020 primaries and matrix and the PQ transfer;
+// ffmpeg decodes it, and a 10-bit ramp comes back as 10 bits (levels an
+// 8-bit path would have merged stay apart). RGBA into it is refused.
+void test_hdr(Codec c) {
+    if (c != Codec::AV1 && c != Codec::HEVC) return;
+    check::phase(std::string("hdr ") + codec_name(c));
+    constexpr uint32_t W = 640, H = 360, N = 30;
+    EncoderConfig ec;
+    ec.codec = c;
+    ec.color = ColorSpace::Bt2100Pq;
+    ec.width = W;
+    ec.height = H;
+    ec.fps = 60;
+    ec.bitrate_kbps = 20000;
+    ec.allow_software = false;
+    std::string err;
+    auto enc = create_encoder(ec, &err);
+    if (!enc) {
+        std::printf("   %s HDR: not here (%s)\n", codec_name(c), err.c_str());
+        return;
+    }
+    // Y: a ramp across 64..940 (10-bit limited), each column its own level;
+    // U V neutral (512).
+    std::vector<uint16_t> p010(size_t(W) * H * 3 / 2);
+    for (uint32_t y = 0; y < H; ++y)
+        for (uint32_t x = 0; x < W; ++x) p010[size_t(y) * W + x] = uint16_t((64 + x * 876 / (W - 1)) << 6);
+    std::fill(p010.begin() + size_t(W) * H, p010.end(), uint16_t(512 << 6));
+    std::vector<uint8_t> stream;
+    for (uint32_t i = 0; i < N; ++i) {
+        Frame f;
+        f.width = W;
+        f.height = H;
+        f.cpu = reinterpret_cast<const uint8_t*>(p010.data());
+        f.cpu_stride = W * 2;
+        f.cpu_format = PixelFormat::P010;
+        Packet pkt;
+        CHECK(enc->encode(f, i == 0, [] {}, pkt, &err));
+        stream.insert(stream.end(), pkt.data.begin(), pkt.data.end());
+    }
+    {
+        Frame f;
+        f.width = W;
+        f.height = H;
+        std::vector<uint8_t> rgba = pattern(W, H, 0);
+        f.cpu = rgba.data();
+        Packet pkt;
+        std::string why;
+        CHECK(!enc->encode(f, false, [] {}, pkt, &why));
+        CHECK(why.find("P010") != std::string::npos);
+    }
+    std::printf("   %s HDR: %zu bytes for %u frames by %s\n", codec_name(c), stream.size(), N,
+                enc->info().description.c_str());
+    if (!oracle::have_ffmpeg()) return;
+    const std::string path = std::string("hdr_") + codec_name(c) + ".bin";
+    oracle::write_file(path, stream);
+    const std::string probe = path + ".probe";
+    std::system((std::string("ffprobe -v error -f ") + oracle::demuxer(c) + " -i " + oracle::quote(path) +
+                 " -show_entries stream=pix_fmt,color_transfer,color_primaries,color_space -of default=nw=1 > " +
+                 oracle::quote(probe))
+                    .c_str());
+    const std::string said = oracle::read_text(probe);
+    std::remove(probe.c_str());
+    std::printf("   %s HDR stream: %s\n", codec_name(c), said.c_str());
+    CHECK(said.find("yuv420p10") != std::string::npos);
+    CHECK(said.find("smpte2084") != std::string::npos);
+    CHECK(said.find("color_primaries=bt2020") != std::string::npos);
+    CHECK(said.find("bt2020nc") != std::string::npos);
+    std::vector<std::vector<uint8_t>> frames;
+    std::string log;
+    const std::string cmd = std::string("ffmpeg -hide_banner -nostdin -v error -f ") + oracle::demuxer(c) + " -i " +
+                            oracle::quote(path) + " -vf crop=" + std::to_string(W) + ":" + std::to_string(H) +
+                            ":0:0 -f rawvideo -pix_fmt yuv420p10le -";  // (the decoder's own planes: Y first, its limited range kept)
+    CHECK(oracle::read_pictures(cmd, size_t(W) * H * 3, frames, log, path + ".err"));
+    CHECK(frames.size() == N);
+    if (!frames.empty()) {
+        const auto* y = reinterpret_cast<const uint16_t*>(frames.back().data());
+        std::set<uint16_t> levels;
+        double worst = 0;
+        for (uint32_t x = 0; x < W; ++x) {
+            const uint16_t v = y[size_t(H / 2) * W + x];
+            levels.insert(v);
+            worst = std::max(worst, std::abs(double(v) - double(64 + x * 876 / (W - 1))));
+        }
+        std::printf("   %s HDR ramp: %zu distinct levels on a row of %u, worst error %.0f of 1023\n", codec_name(c),
+                    levels.size(), W, worst);
+        CHECK(levels.size() > 300);  // 8 bits would give at most 220 across 16..235
+        CHECK(worst <= 12);
+    }
+    std::remove(path.c_str());
+}
+
 void test_repeat(Codec c) {
     check::phase(std::string(codec_name(c)) + ": encode_repeat");
     const uint32_t w = 1280, h = 720;
@@ -516,6 +608,7 @@ int main() {
         test_reconfigure(c);
         test_repeat(c);
         test_timing(c);
+        test_hdr(c);
     }
     return check::finish();
 }

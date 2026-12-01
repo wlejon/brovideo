@@ -217,11 +217,21 @@ bool MfEncoder::init_mft(IMFActivate* act, const EncoderConfig& cfg, std::string
     MFSetAttributeRatio(out_type.Get(), MF_MT_FRAME_RATE, fps_, 1);
     out_type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
     MFSetAttributeRatio(out_type.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
-    out_type->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709);
-    out_type->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709);
-    out_type->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);
+    hdr_ = cfg.color == ColorSpace::Bt2100Pq;
+    out_type->SetUINT32(MF_MT_VIDEO_PRIMARIES, hdr_ ? MFVideoPrimaries_BT2020 : MFVideoPrimaries_BT709);
+    out_type->SetUINT32(MF_MT_TRANSFER_FUNCTION, hdr_ ? MFVideoTransFunc_2084 : MFVideoTransFunc_709);
+    out_type->SetUINT32(MF_MT_YUV_MATRIX, hdr_ ? MFVideoTransferMatrix_BT2020_10 : MFVideoTransferMatrix_BT709);
     out_type->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
-    hr = mft_->SetOutputType(out_id_, out_type.Get(), 0);
+    if (hdr_) {
+        // The 10-bit profile; the colour above is what the stream says it is
+        // (an HDR stream that dropped it would play as washed-out SDR).
+        out_type->SetUINT32(MF_MT_VIDEO_PROFILE, cfg.codec == Codec::AV1 ? eAVEncAV1VProfile_Main_420_10
+                                                                       : eAVEncH265VProfile_Main_420_10);
+        hr = mft_->SetOutputType(out_id_, out_type.Get(), 0);
+        if (FAILED(hr)) return fail(err, "this encoder refuses a 10-bit HDR (BT.2020 PQ) output", hr);
+    } else {
+        hr = mft_->SetOutputType(out_id_, out_type.Get(), 0);
+    }
     if (FAILED(hr)) {
         out_type->DeleteItem(MF_MT_VIDEO_PRIMARIES);
         out_type->DeleteItem(MF_MT_TRANSFER_FUNCTION);
@@ -231,12 +241,13 @@ bool MfEncoder::init_mft(IMFActivate* act, const EncoderConfig& cfg, std::string
         if (FAILED(hr)) return fail(err, "setting the encoder's output type", hr);
     }
 
+    const GUID in_sub = hdr_ ? MFVideoFormat_P010 : MFVideoFormat_NV12;
     ComPtr<IMFMediaType> in_type;
     for (DWORD i = 0;; ++i) {
         ComPtr<IMFMediaType> t;
         if (FAILED(mft_->GetInputAvailableType(in_id_, i, &t)) || !t) break;
         GUID sub{};
-        if (SUCCEEDED(t->GetGUID(MF_MT_SUBTYPE, &sub)) && sub == MFVideoFormat_NV12) {
+        if (SUCCEEDED(t->GetGUID(MF_MT_SUBTYPE, &sub)) && sub == in_sub) {
             in_type = t;
             break;
         }
@@ -245,14 +256,20 @@ bool MfEncoder::init_mft(IMFActivate* act, const EncoderConfig& cfg, std::string
         hr = MFCreateMediaType(&in_type);
         if (FAILED(hr)) return fail(err, "MFCreateMediaType (input)", hr);
         in_type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video);
-        in_type->SetGUID(MF_MT_SUBTYPE, MFVideoFormat_NV12);
+        in_type->SetGUID(MF_MT_SUBTYPE, in_sub);
+    }
+    if (hdr_) {
+        in_type->SetUINT32(MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT2020);
+        in_type->SetUINT32(MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_2084);
+        in_type->SetUINT32(MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT2020_10);
+        in_type->SetUINT32(MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
     }
     MFSetAttributeSize(in_type.Get(), MF_MT_FRAME_SIZE, enc_w_, enc_h_);
     MFSetAttributeRatio(in_type.Get(), MF_MT_FRAME_RATE, fps_, 1);
     in_type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
     MFSetAttributeRatio(in_type.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1);
     hr = mft_->SetInputType(in_id_, in_type.Get(), 0);
-    if (FAILED(hr)) return fail(err, "setting the encoder's input type", hr);
+    if (FAILED(hr)) return fail(err, hdr_ ? "this encoder refuses P010 (10-bit) input" : "setting the encoder's input type", hr);
 
     apply_codec_api(codec_api_.Get(), bps);
 
@@ -315,7 +332,7 @@ bool MfEncoder::encode_frame(const Frame& frame, bool keyframe, const std::funct
     if (!mft_ && !open_session(config_, err)) return false;
 
     bool converted = false;
-    if (frame.d3d11) converted = convert_d3d11_to_nv12(frame.d3d11, frame.cpu ? nullptr : err);
+    if (frame.d3d11 && !hdr_) converted = convert_d3d11_to_nv12(frame.d3d11, frame.cpu ? nullptr : err);
     if (!converted) {
         if (!frame.cpu || !convert_to_nv12(frame, err)) return false;
     }
@@ -329,7 +346,8 @@ bool MfEncoder::encode_repeat_frame(bool keyframe, Packet& out, std::string* err
 }
 
 bool MfEncoder::apply_config(const EncoderConfig& next, std::string* err) {
-    if (!mft_ || next.width != config_.width || next.height != config_.height || next.fps != config_.fps) {
+    if (!mft_ || next.width != config_.width || next.height != config_.height || next.fps != config_.fps ||
+        next.color != config_.color) {
         nv12_.clear();
         return open_session(next, err);
     }
@@ -460,6 +478,17 @@ bool MfEncoder::convert_d3d11_to_nv12(void* d3d11_tex, std::string* err) {
 
 bool MfEncoder::convert_to_nv12(const Frame& frame, std::string* err) {
     const uint32_t w = enc_w_, h = enc_h_;
+    // HDR: P010 frames, already in the stream's colour, copied as they are
+    // (into the same buffer: it holds whatever the encoder takes).
+    if (hdr_ || frame.cpu_format == PixelFormat::P010) {
+        if (!hdr_) return fail_msg(err, "P010 frames are an HDR (Bt2100Pq) encoder's");
+        if (frame.cpu_format != PixelFormat::P010) return fail_msg(err, "an HDR (Bt2100Pq) encoder takes P010 frames");
+        if (frame.width != w || frame.height != h) return fail_msg(err, "P010 frames are not scaled: give the encoder's size");
+        const size_t row = size_t(w) * 2, pitch = frame.cpu_stride ? frame.cpu_stride : row;
+        nv12_.resize(row * h * 3 / 2);
+        for (uint32_t y = 0; y < h + h / 2; ++y) std::memcpy(nv12_.data() + row * y, frame.cpu + pitch * y, row);
+        return true;
+    }
     nv12_.resize(size_t(w) * h * 3 / 2);
     uint8_t* dst_y = nv12_.data();
     uint8_t* dst_uv = nv12_.data() + size_t(w) * h;
