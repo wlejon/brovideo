@@ -85,6 +85,7 @@ bool has_entrypoint(VADisplay dpy, VAProfile profile, VAEntrypoint ep) {
 // libva 2.17+), queried on a throwaway config; 16x16 when not reported.
 void surface_alignment(VADisplay dpy, VAProfile p, VAEntrypoint ep, CodecCaps& out) {
     out.align_width = out.align_height = 16;
+#if VA_CHECK_VERSION(1, 21, 0)
     VAConfigAttrib a[2] = {{VAConfigAttribRTFormat, VA_RT_FORMAT_YUV420}, {VAConfigAttribRateControl, VA_RC_CBR}};
     const int n_attrs = (ep == VAEntrypointVLD) ? 1 : 2;
     VAConfigID cfg = VA_INVALID_ID;
@@ -101,6 +102,9 @@ void surface_alignment(VADisplay dpy, VAProfile p, VAEntrypoint ep, CodecCaps& o
         }
     }
     vaDestroyConfig(dpy, cfg);
+#else
+    (void)dpy; (void)p; (void)ep;
+#endif
 }
 
 // The best usable profile/entrypoint of `codec` on `dpy`, if any: 4:2:0
