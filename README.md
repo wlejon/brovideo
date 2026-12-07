@@ -7,9 +7,9 @@ encode to H.264 / HEVC / AV1; packets decode to CPU NV12, DRM PRIME dmabuf, or
 D3D11 textures.
 
 Part of the **[bro ecosystem](https://github.com/wlejon/bro/blob/main/docs/ecosystem.md)**
-as the codec layer for `broremote` (and future `<video>`, `VideoEncoder`, and
-screen recording in `bro`). Consumers keep their own codec, keyframe, and
-scheduling policy.
+as the codec layer for `broremote` and `bro`'s `VideoEncoder` (AV1), as well as
+future `<video>` and screen recording in `bro`. Consumers keep their own codec,
+keyframe, and scheduling policy.
 
 ## Status
 
@@ -59,9 +59,10 @@ cmake --build build --config Release
 ctest --test-dir build -C Release
 ```
 
-- **Options**: `BROVIDEO_BUILD_TESTS` (on), `BROVIDEO_WITH_VAAPI` (Linux, on
-  when `libva` is found), `BROVIDEO_WITH_MF` (Windows), `BROVIDEO_WITH_VT`
-  (macOS), `BROVIDEO_BUILD_SHARED` (off).
+- **Options**: `BROVIDEO_BUILD_TESTS` (on top-level), `BROVIDEO_WITH_VAAPI`
+  (Linux, on when `libva` is found), `BROVIDEO_WITH_MF` (Windows, on),
+  `BROVIDEO_WITH_VT` (macOS, on), `BROVIDEO_BUILD_SHARED` (off),
+  `BROVIDEO_INSTALL` (on top-level).
 - **Dependencies**: [brodmabuf](https://github.com/wlejon/brodmabuf) is
   resolved via `bro_dependency()` (`cmake/bro_deps.cmake`): existing target,
   `../brodmabuf`, or fetched from `main`

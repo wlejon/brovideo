@@ -2,17 +2,18 @@
 
 brovideo encodes and decodes video through the platform's own hardware
 APIs: frames (a dmabuf with its acquire fence, or CPU RGBA/BGRA) in, packets
-out; packets in, pictures (CPU memory or a GPU texture) out. It is a C++20
-static library with no dependencies beyond the platform: libva and libdrm on
-Linux (and brodmabuf, the ecosystem's dependency-free dmabuf sibling), Media
-Foundation and D3D11 on Windows. No ffmpeg, no x264, no GPL: ffmpeg is used
+out; packets in, pictures (CPU memory, DRM PRIME dmabuf, or a D3D11 texture)
+out. It is a C++20 static (and optional shared) library with C++20 and pure-C11
+APIs and no dependencies beyond the platform: libva and libdrm on Linux (and
+brodmabuf, the ecosystem's dmabuf sibling), Media Foundation and D3D11 on
+Windows, and VideoToolbox on macOS. No ffmpeg, no x264, no GPL: ffmpeg is used
 only by the tests, as an oracle, when it is on PATH.
 
-It knows nothing about where the video goes. broremote (remote desktop) uses
-it today; bro's `<video>`, `VideoEncoder` and screen recording are meant to
-be able to use it later. So nothing here is about sessions, links, viewers or
-flow control: a consumer decides which codec to use, when it wants a
-keyframe and when to encode at all.
+It knows nothing about where the video goes. `broremote` (remote desktop) and
+`bro`'s `VideoEncoder` (AV1) use it today; `<video>` and screen recording in
+`bro` can use it as well. So nothing here is about sessions, links, viewers or
+flow control: a consumer decides which codec to use, when it wants a keyframe
+and when to encode at all.
 
 ## Parts
 
@@ -23,30 +24,41 @@ include/brovideo/
   encoder.h     EncoderConfig, EncoderInfo, Encoder, create_encoder
   decoder.h     Hardware, DecoderConfig, Decoder, create_decoder
   bitstream.h   is_keyframe(codec, packet)
-  brovideo.h    all of the above
+  brovideo.h    C++20 umbrella header (all of the above)
+  brovideo_c.h  pure-C11 ABI header (brovideo static or brovideo_shared)
 src/
   factory.cpp   names, the probe (once per process), the factory, the
                 Encoder base (keyframe and release bookkeeping)
   backend.h     the one shape a backend has (BackendOps) and the list of them
   bitstream.cpp keyframe detection: H.264 IDR, HEVC IRAP, AV1 sequence header + key frame
+  damage.h/.cpp shared ROI damage boost policy and BoostBudget rate tracker
+  brovideo_c.cpp C11 ABI wrapper implementing <brovideo/brovideo_c.h>
   raw/          the Raw codec (docs/raw.md)
-  vaapi/        VA-API encoder (Linux): va_device (nodes, probe), va_source
-                (fence, dmabuf import, CPU upload), va_vpp (colour
-                conversion), va_encoder (the common half), va_h264,
-                va_hevc, va_av1 (parameters and packed headers)
-  mf/           Media Foundation decoder (Windows): mf_util (startup, MFT
-                lookup, D3D11 device), mf_decoder, mf_probe
-tests/          test_raw (everywhere), test_vaapi (Linux), test_mf (Windows);
-                tests/fixtures holds streams recorded from the VA-API encoder
+  vaapi/        VA-API encoder + decoder (Linux): va_device (nodes, probe),
+                va_source (fence, dmabuf import, CPU upload), va_vpp (colour
+                conversion), va_encoder, va_h264, va_hevc, va_av1,
+                va_decoder, va_dec_h264, va_dec_hevc, va_dec_av1
+  mf/           Media Foundation encoder + decoder (Windows): mf_util (startup,
+                MFT lookup, D3D11 device), mf_encoder (H.264/HEVC/AV1 + HDR10
+                P010), mf_decoder, mf_probe
+  vt/           VideoToolbox encoder + decoder (macOS): vt_codec.h,
+                vt_encoder.cpp, vt_decoder.cpp (H.264/HEVC)
+tests/          test_raw, test_c_api, brovideo_c_headers_check (everywhere);
+                test_vaapi, test_vaapi_decode (Linux); test_mf, test_mf_encode
+                (Windows); test_text_quality (Linux/Windows); tests/fixtures
+                holds streams recorded from the VA-API encoder
 ```
 
-CMake target `brovideo` (alias `brovideo::brovideo`). Options:
-`BROVIDEO_BUILD_TESTS` (on), `BROVIDEO_WITH_VAAPI` (auto on Linux when libva,
-libva-drm and libdrm are found; it needs brodmabuf: an existing `brodmabuf`
-target, else `../brodmabuf`, else the commit pinned in CMakeLists.txt,
-fetched by cmake/bro_deps.cmake), `BROVIDEO_WITH_MF` (on
-for Windows). A top-level MSVC build links the CRT statically; inside another
-project brovideo takes that project's CRT.
+CMake targets: `brovideo` (alias `brovideo::brovideo`, static library) and
+`brovideo_shared` (alias `brovideo::shared`, shared library when
+`BROVIDEO_BUILD_SHARED=ON`). Options: `BROVIDEO_BUILD_TESTS` (on top-level),
+`BROVIDEO_BUILD_SHARED` (off), `BROVIDEO_INSTALL` (on top-level; installs
+CMake config + relocatable `brovideo.pc`), `BROVIDEO_WITH_VAAPI` (auto on Linux
+when libva, libva-drm and libdrm are found; resolves `brodmabuf` via
+`cmake/bro_deps.cmake`: existing target, `../brodmabuf`, or the head of its
+`main` branch fetched at configure), `BROVIDEO_WITH_MF` (on for Windows),
+`BROVIDEO_WITH_VT` (on for macOS). A top-level MSVC build links the CRT
+statically; inside another project brovideo takes that project's CRT.
 
 ## API
 
@@ -118,7 +130,7 @@ The headers are the reference; what they promise:
   over about 25 HEVC repeats at 20 Mbit/s). A keyframe repeat gives a
   joining decoder the picture without a new frame. `can_repeat()` is false
   before the first frame, after a failure or `reconfigure()`, and on a
-  backend that keeps no picture (Media Foundation has no encoder); then
+  backend that keeps no picture; then
   `encode_repeat()` returns false with `*err` untouched.
 - **Damage.** A frame may say what changed since the previous one
   (`damage_known`, `damage`: rects in frame pixels; known and empty is the
@@ -183,14 +195,13 @@ encoder uses; `$BROVIDEO_VAAPI_DEBUG=1` logs what the VA-API backend sees.
 A backend is a `detail::BackendOps` (src/backend.h): a `probe()` that returns
 what it can do here (and, for what it implements but cannot do, why), and
 `create_encoder` / `create_decoder` for one of the capabilities it reported.
-Adding one (VA-API decode, Vulkan Video, VideoToolbox) is its sources, its
-`BROVIDEO_HAVE_*` definition in CMakeLists.txt, a declaration in backend.h
-and one line in factory.cpp's list. The factory sorts every backend's
-capabilities hardware first and picks the best one a config allows, so
-consumers change nothing. `Backend::VulkanVideo` and `Backend::VideoToolbox`
-are reserved for those.
+Adding one (e.g. Vulkan Video) is its sources, its `BROVIDEO_HAVE_*`
+definition in CMakeLists.txt, a declaration in backend.h and one line in
+factory.cpp's list. The factory sorts every backend's capabilities hardware
+first and picks the best one a config allows, so consumers change nothing.
+`Backend::VulkanVideo` is reserved for a future Vulkan Video backend.
 
-## VA-API encoder (Linux)
+## VA-API backend (Linux: encode + decode)
 
 Waits on the acquire fence (brodmabuf's `SyncFile`, a CPU `poll` on a dup of
 the sync_file, failing after one second), imports the dmabuf as a VA surface
@@ -266,8 +277,21 @@ caller may free.
 - *Measured* (halo: Radeon 8060S, VCN 4.0.5, Mesa radeonsi), dmabuf to
   packet, mean / p99: 1920x1080 H.264 2.9 / 4.5 ms, HEVC 2.9 / 4.2 ms, AV1
   2.7 / 3.9 ms; 2560x1440 4.4-4.5 / 7 ms.
+- *VA-API decoder* (`va_decoder.cpp`, `va_dec_h264.cpp`, `va_dec_hevc.cpp`,
+  `va_dec_av1.cpp`): decodes H.264, HEVC, and AV1 elementary streams on VA-API
+  surfaces and returns either CPU NV12 (`PictureMemory::Cpu`) or exported DRM
+  PRIME dmabuf pictures (`PictureMemory::DmaBuf`).
 
-## Media Foundation decoder (Windows)
+## Media Foundation backend (Windows: encode + decode)
+
+### Encoder (`mf_encoder.cpp`)
+
+Uses Windows Media Foundation hardware MFTs backed by a D3D11 device for H.264,
+HEVC, and AV1 encoding, including HDR10 (`ColorSpace::Bt2100Pq`, P010 BT.2020
+PQ) for HEVC and AV1, with low-latency CBR rate control, in-band parameter
+sets, keyframe forcing, and runtime reconfiguration.
+
+### Decoder (`mf_decoder.cpp`)
 
 The system's synchronous decoder MFT for the codec (`MFTEnumEx`, NV12
 output): msmpeg2vdec for H.264, the HEVC and AV1 Video Extensions where
@@ -308,6 +332,13 @@ DXVA themselves once given a device.
   hardware. 1920x1080 to CPU NV12 per frame: H.264 1.9-2.3 ms hardware /
   3.6 ms software, HEVC 1.4-1.6 / 4.1 ms.
 
+## VideoToolbox backend (macOS: encode + decode)
+
+Enabled on macOS (`BROVIDEO_WITH_VT=ON`, `src/vt/vt_encoder.cpp`,
+`src/vt/vt_decoder.cpp`). Uses Apple's `VideoToolbox`, `CoreMedia`, and
+`CoreVideo` frameworks for hardware or software H.264 and HEVC low-latency
+encoding and decoding with Annex B framing and in-band parameter sets.
+
 ## Testing
 
 - `test_raw` (everywhere): the Raw codec round trip with odd sizes and
@@ -315,6 +346,10 @@ DXVA themselves once given a device.
   packets (no reference, truncation, oversize, overruns, random junk); the
   Encoder contract (release exactly once on every path, forced and requested
   keyframes, reconfigure); the factory and probe; keyframe detection.
+- `test_c_api` & `brovideo_c_headers_check` (everywhere): pure C11 compilation
+  check (`-std=c11 -Wall -Wextra -Werror`) and round-trip exercise of
+  `<brovideo/brovideo_c.h>` (capability probing, Raw encode/decode, error
+  handling, and resource teardown).
 - `test_vaapi` (Linux with a VA encoder; skipped, exit 77, otherwise), per
   reported codec, ffmpeg decoding when it is on PATH: a 300-frame CPU
   sequence past the frame_num/POC wraps with forced and requested keyframes,
@@ -333,6 +368,10 @@ DXVA themselves once given a device.
   error per channel, which catches a wrong matrix, range, transfer or
   channel order. Also measures dmabuf-to-packet latency at 1920x1080 and
   2560x1440. `$BROVIDEO_TEST_CODEC` narrows it to one codec.
+- `test_vaapi_decode` (Linux with VA-API; exit 77 without a VA decoder):
+  decodes `tests/fixtures/halo_vaapi.{h264,hevc}` and ffmpeg-encoded streams
+  through VA-API to CPU NV12 and DRM PRIME dmabuf pictures, verifying frame
+  dimensions, counters, pts, and PSNR.
 - `test_text_quality` (Linux with VA-API, Windows with Media Foundation;
   exit 77 without a hardware encoder; needs ffmpeg), per reported codec at
   1920x1080, 20 Mbit/s: a text page with lines rewritten as broremote sends
@@ -359,3 +398,7 @@ DXVA themselves once given a device.
   VA-API encoder's own H.264 and HEVC (tests/fixtures/halo_vaapi.*, recorded
   from the halo at 640x360, 3 Mbit/s) decode with every picture matching the
   pattern frame its counter names.
+- `test_mf_encode` (Windows with Media Foundation; exit 77 without a hardware
+  encoder MFT): encodes test patterns across available MF hardware codecs
+  (including keyframes, reconfigure, and HDR10 where supported) and verifies
+  decoded picture quality.
