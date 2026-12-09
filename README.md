@@ -8,7 +8,7 @@ D3D11 textures.
 
 Part of the **[bro ecosystem](https://github.com/wlejon/bro/blob/main/docs/ecosystem.md)**
 as the codec layer for `broremote` and `bro`'s `VideoEncoder` (AV1), as well as
-future `<video>` and screen recording in `bro`. Consumers keep their own codec,
+future hardware `<video>` decoding in `bro`. Consumers keep their own codec,
 keyframe, and scheduling policy.
 
 ## Status
