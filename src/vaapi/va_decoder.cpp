@@ -12,6 +12,8 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cstring>
 #include <vector>
 
@@ -25,9 +27,13 @@ uint32_t align_up(uint32_t v, uint32_t a) { return (v + a - 1) / a * a; }
 struct SurfacePool {
     std::shared_ptr<Display> display;
     std::vector<VASurfaceID> ids;
-    std::vector<int> refs;
+    std::array<std::atomic<int>, kNumDecodeSurfaces> refs{};
     uint32_t width = 0;
     uint32_t height = 0;
+
+    SurfacePool() {
+        for (auto& r : refs) r.store(0, std::memory_order_relaxed);
+    }
 
     ~SurfacePool() {
         if (display && !ids.empty()) {
@@ -44,7 +50,7 @@ struct DmabufHold {
     DmabufHold(std::shared_ptr<SurfacePool> p, int idx, const VADRMPRIMESurfaceDescriptor& desc)
         : pool(std::move(p)), surface_idx(idx) {
         if (pool && surface_idx >= 0 && size_t(surface_idx) < pool->refs.size()) {
-            ++pool->refs[size_t(surface_idx)];
+            pool->refs[size_t(surface_idx)].fetch_add(1, std::memory_order_acq_rel);
         }
         for (uint32_t i = 0; i < desc.num_objects; ++i) {
             if (desc.objects[i].fd >= 0) fds.push_back(desc.objects[i].fd);
@@ -56,7 +62,7 @@ struct DmabufHold {
             if (fd >= 0) ::close(fd);
         }
         if (pool && surface_idx >= 0 && size_t(surface_idx) < pool->refs.size()) {
-            --pool->refs[size_t(surface_idx)];
+            pool->refs[size_t(surface_idx)].fetch_sub(1, std::memory_order_acq_rel);
         }
     }
 };
@@ -194,7 +200,6 @@ private:
         pool->width = alloc_w;
         pool->height = alloc_h;
         pool->ids.resize(kNumDecodeSurfaces, VA_INVALID_SURFACE);
-        pool->refs.assign(kNumDecodeSurfaces, 0);
 
         VASurfaceAttrib fmt{};
         fmt.type = VASurfaceAttribPixelFormat;
@@ -215,6 +220,7 @@ private:
             return false;
         }
         pool_ = std::move(pool);
+        ++pool_generation_;
         debug_log("%s decoder on %s (%s): %ux%u (surfaces %ux%u)", codec_name(codec()), node_path_.c_str(),
                   display_->vendor().c_str(), coded_w, coded_h, alloc_w, alloc_h);
         return true;
@@ -224,7 +230,7 @@ private:
         if (!ensure_pool(coded_w, coded_h, err)) return -1;
         for (size_t i = 0; i < pool_->ids.size(); ++i) {
             const size_t idx = (next_surface_ + i) % pool_->ids.size();
-            if (pool_->refs[idx] == 0) {
+            if (pool_->refs[idx].load(std::memory_order_acquire) == 0) {
                 next_surface_ = (idx + 1) % pool_->ids.size();
                 out_id = pool_->ids[idx];
                 return int(idx);
@@ -235,12 +241,16 @@ private:
     }
 
     void ref_surface(int idx) override {
-        if (pool_ && idx >= 0 && size_t(idx) < pool_->refs.size()) ++pool_->refs[size_t(idx)];
+        if (pool_ && idx >= 0 && size_t(idx) < pool_->refs.size()) {
+            pool_->refs[size_t(idx)].fetch_add(1, std::memory_order_acq_rel);
+        }
     }
 
     void unref_surface(int idx) override {
-        if (pool_ && idx >= 0 && size_t(idx) < pool_->refs.size() && pool_->refs[size_t(idx)] > 0) {
-            --pool_->refs[size_t(idx)];
+        if (pool_ && idx >= 0 && size_t(idx) < pool_->refs.size()) {
+            int cur = pool_->refs[size_t(idx)].load(std::memory_order_acquire);
+            while (cur > 0 && !pool_->refs[size_t(idx)].compare_exchange_weak(cur, cur - 1, std::memory_order_acq_rel)) {
+            }
         }
     }
 
@@ -248,6 +258,8 @@ private:
         if (pool_ && idx >= 0 && size_t(idx) < pool_->ids.size()) return pool_->ids[size_t(idx)];
         return VA_INVALID_SURFACE;
     }
+
+    uint64_t pool_generation() const override { return pool_generation_; }
 
     bool submit_picture(VASurfaceID target, const std::function<bool(BufferList&, std::string*)>& populate,
                         std::string* err) override {
@@ -305,6 +317,15 @@ private:
 
         const uint32_t w = unit.vis_w;
         const uint32_t h = unit.vis_h;
+        const size_t x0 = unit.vis_x & ~1u;
+        const size_t y0 = unit.vis_y & ~1u;
+        if (w == 0 || h == 0 || x0 > img.width || y0 > img.height ||
+            w > img.width - x0 || h > img.height - y0) {
+            vaUnmapBuffer(dpy, img.buf);
+            if (derived) vaDestroyImage(dpy, img.image_id);
+            if (err) *err = "decoded visible rectangle exceeds VAImage dimensions";
+            return false;
+        }
         const uint32_t stride = (w + 1u) & ~1u;
         const uint32_t chroma_rows = (h + 1u) / 2u;
         out.width = w;
@@ -321,8 +342,6 @@ private:
         const uint8_t* uv_src = base + img.offsets[1];
         const size_t y_pitch = img.pitches[0];
         const size_t uv_pitch = img.pitches[1];
-        const size_t x0 = unit.vis_x & ~1u;
-        const size_t y0 = unit.vis_y & ~1u;
         const size_t copy_y = std::min<size_t>(w, y_pitch > x0 ? y_pitch - x0 : 0);
         const size_t copy_uv = std::min<size_t>(stride, uv_pitch > x0 ? uv_pitch - x0 : 0);
 
@@ -394,6 +413,7 @@ private:
     VAImage image_{};
     uint32_t image_w_ = 0;
     uint32_t image_h_ = 0;
+    uint64_t pool_generation_ = 0;
     size_t next_surface_ = 0;
     bool synced_ = false;
 };

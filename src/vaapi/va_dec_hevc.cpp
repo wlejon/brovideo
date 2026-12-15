@@ -97,12 +97,14 @@ bool parse_st_rps(BitReader& r, uint32_t idx, uint32_t num_sps_rps, const StRps*
         for (int j = int(ref.num_positive_pics) - 1; j >= 0; --j) {
             const int32_t d_poc = ref.delta_poc_s1[j] + delta_rps;
             if (d_poc < 0 && use_delta[ref.num_negative_pics + uint32_t(j)]) {
+                if (i >= 16) return false;
                 out.delta_poc_s0[i] = d_poc;
                 out.used_s0[i] = used[ref.num_negative_pics + uint32_t(j)];
                 ++i;
             }
         }
         if (delta_rps < 0 && use_delta[num_delta]) {
+            if (i >= 16) return false;
             out.delta_poc_s0[i] = delta_rps;
             out.used_s0[i] = used[num_delta];
             ++i;
@@ -110,6 +112,7 @@ bool parse_st_rps(BitReader& r, uint32_t idx, uint32_t num_sps_rps, const StRps*
         for (uint32_t j = 0; j < ref.num_negative_pics; ++j) {
             const int32_t d_poc = ref.delta_poc_s0[j] + delta_rps;
             if (d_poc < 0 && use_delta[j]) {
+                if (i >= 16) return false;
                 out.delta_poc_s0[i] = d_poc;
                 out.used_s0[i] = used[j];
                 ++i;
@@ -121,12 +124,14 @@ bool parse_st_rps(BitReader& r, uint32_t idx, uint32_t num_sps_rps, const StRps*
         for (int j = int(ref.num_negative_pics) - 1; j >= 0; --j) {
             const int32_t d_poc = ref.delta_poc_s0[j] + delta_rps;
             if (d_poc > 0 && use_delta[j]) {
+                if (i >= 16) return false;
                 out.delta_poc_s1[i] = d_poc;
                 out.used_s1[i] = used[j];
                 ++i;
             }
         }
         if (delta_rps > 0 && use_delta[num_delta]) {
+            if (i >= 16) return false;
             out.delta_poc_s1[i] = delta_rps;
             out.used_s1[i] = used[num_delta];
             ++i;
@@ -134,6 +139,7 @@ bool parse_st_rps(BitReader& r, uint32_t idx, uint32_t num_sps_rps, const StRps*
         for (uint32_t j = 0; j < ref.num_positive_pics; ++j) {
             const int32_t d_poc = ref.delta_poc_s1[j] + delta_rps;
             if (d_poc > 0 && use_delta[ref.num_negative_pics + j]) {
+                if (i >= 16) return false;
                 out.delta_poc_s1[i] = d_poc;
                 out.used_s1[i] = used[ref.num_negative_pics + j];
                 ++i;
@@ -304,17 +310,21 @@ private:
         }
         uint32_t conf_l = 0, conf_r = 0, conf_t = 0, conf_b = 0;
         if (r.flag()) { conf_l = r.ue(); conf_r = r.ue(); conf_t = r.ue(); conf_b = r.ue(); }
-        const uint32_t sub_w = (s.chroma_format_idc == 1 || s.chroma_format_idc == 2) ? 2u : 1u;
-        const uint32_t sub_h = (s.chroma_format_idc == 1) ? 2u : 1u;
-        const uint32_t cx = (conf_l + conf_r) * sub_w, cy = (conf_t + conf_b) * sub_h;
-        if (cx >= s.pic_width_in_luma_samples || cy >= s.pic_height_in_luma_samples) {
+        const uint64_t sub_w = (s.chroma_format_idc == 1 || s.chroma_format_idc == 2) ? 2u : 1u;
+        const uint64_t sub_h = (s.chroma_format_idc == 1) ? 2u : 1u;
+        const uint64_t vis_x = uint64_t(conf_l) * sub_w;
+        const uint64_t vis_y = uint64_t(conf_t) * sub_h;
+        const uint64_t cx = (uint64_t(conf_l) + uint64_t(conf_r)) * sub_w;
+        const uint64_t cy = (uint64_t(conf_t) + uint64_t(conf_b)) * sub_h;
+        if (cx >= s.pic_width_in_luma_samples || cy >= s.pic_height_in_luma_samples ||
+            vis_x >= s.pic_width_in_luma_samples || vis_y >= s.pic_height_in_luma_samples) {
             if (err) *err = "invalid HEVC conformance window";
             return false;
         }
-        s.vis_x = conf_l * sub_w;
-        s.vis_y = conf_t * sub_h;
-        s.vis_w = s.pic_width_in_luma_samples - cx;
-        s.vis_h = s.pic_height_in_luma_samples - cy;
+        s.vis_x = uint32_t(vis_x);
+        s.vis_y = uint32_t(vis_y);
+        s.vis_w = uint32_t(s.pic_width_in_luma_samples - cx);
+        s.vis_h = uint32_t(s.pic_height_in_luma_samples - cy);
 
         s.bit_depth_luma_minus8 = r.ue();
         s.bit_depth_chroma_minus8 = r.ue();
@@ -328,6 +338,12 @@ private:
         }
         s.log2_min_luma_coding_block_size_minus3 = r.ue();
         s.log2_diff_max_min_luma_coding_block_size = r.ue();
+        if (s.log2_min_luma_coding_block_size_minus3 > 3 ||
+            s.log2_diff_max_min_luma_coding_block_size > 3 ||
+            s.log2_min_luma_coding_block_size_minus3 + 3 + s.log2_diff_max_min_luma_coding_block_size > 6) {
+            if (err) *err = "invalid HEVC CTB size";
+            return false;
+        }
         s.log2_min_luma_transform_block_size_minus2 = r.ue();
         s.log2_diff_max_min_luma_transform_block_size = r.ue();
         s.max_transform_hierarchy_depth_inter = r.ue();
@@ -490,10 +506,11 @@ private:
 
     static void skip_pred_weight_table(BitReader& r, const HevcSps& sps, uint32_t slice_type, uint32_t num_l0,
                                        uint32_t num_l1, VASliceParameterBufferHEVC& sp) {
-        sp.luma_log2_weight_denom = uint8_t(r.ue());
+        const uint32_t luma_denom = r.ue();
+        sp.luma_log2_weight_denom = uint8_t(std::min<uint32_t>(luma_denom, 7u));
         const bool chroma = (sps.chroma_format_idc != 0);
-        if (chroma) sp.delta_chroma_log2_weight_denom = int8_t(r.se());
-        const int chroma_log2 = int(sp.luma_log2_weight_denom) + int(sp.delta_chroma_log2_weight_denom);
+        if (chroma) sp.delta_chroma_log2_weight_denom = int8_t(std::clamp<int32_t>(r.se(), -7, 7));
+        const int chroma_log2 = std::clamp(int(sp.luma_log2_weight_denom) + int(sp.delta_chroma_log2_weight_denom), 0, 7);
         bool luma_w_l0[15]{}, chroma_w_l0[15]{};
         for (uint32_t i = 0; i <= num_l0; ++i) luma_w_l0[i] = r.flag();
         if (chroma) {
@@ -830,16 +847,18 @@ private:
 
             if (cur_pps.tiles_enabled_flag || cur_pps.entropy_coding_sync_enabled_flag) {
                 const uint32_t num_ep = r.ue();
+                if (!r.ok() || num_ep > 4096) return false;
                 sp.num_entry_point_offsets = uint16_t(num_ep);
                 if (num_ep > 0) {
                     const uint32_t off_len_minus1 = r.ue();
-                    if (off_len_minus1 > 31) return false;
-                    for (uint32_t i = 0; i < num_ep; ++i) r.u(off_len_minus1 + 1);
+                    if (!r.ok() || off_len_minus1 > 31) return false;
+                    for (uint32_t i = 0; i < num_ep && r.ok(); ++i) r.u(off_len_minus1 + 1);
                 }
             }
             if (cur_pps.slice_segment_header_extension_present_flag) {
                 const uint32_t ext_len = r.ue();
-                for (uint32_t i = 0; i < ext_len; ++i) r.u(8);
+                if (!r.ok() || ext_len > 4096) return false;
+                for (uint32_t i = 0; i < ext_len && r.ok(); ++i) r.u(8);
             }
             r.hevc_byte_alignment();
             if (!r.ok()) {
@@ -853,9 +872,18 @@ private:
         }
 
         VASurfaceID target = VA_INVALID_SURFACE;
+        const uint64_t gen_before = session_->pool_generation();
         const int surf_idx =
             session_->acquire_surface(sps->pic_width_in_luma_samples, sps->pic_height_in_luma_samples, target, err);
         if (surf_idx < 0) return false;
+        if (gen_before != 0 && session_->pool_generation() != gen_before) {
+            dpb_.clear();
+            for (auto& rf : ref_frames) rf = invalid_hevc_pic();
+            if (!pic_all_intra) {
+                if (err) *err = "HEVC resolution changed on non-intra picture";
+                return false;
+            }
+        }
 
         VAPictureParameterBufferHEVC pp{};
         pp.CurrPic.picture_id = target;

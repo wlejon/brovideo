@@ -892,8 +892,20 @@ private:
 
     bool submit_current_frame(std::span<const uint8_t> packet, DecodedUnit& out, std::string* err) {
         VASurfaceID target = VA_INVALID_SURFACE;
+        const uint64_t gen_before = session_->pool_generation();
         const int surf_idx = session_->acquire_surface(cur_upscaled_w_, cur_frame_h_, target, err);
         if (surf_idx < 0) return false;
+        if (gen_before != 0 && session_->pool_generation() != gen_before) {
+            for (auto& slot : ref_slots_) {
+                slot.valid = false;
+                slot.surface = VA_INVALID_SURFACE;
+                slot.surface_idx = -1;
+            }
+            if (pp_.pic_info_fields.bits.frame_type != 0 && pp_.pic_info_fields.bits.frame_type != 2) {
+                if (err) *err = "AV1 resolution changed on inter frame";
+                return false;
+            }
+        }
 
         pp_.current_frame = target;
         pp_.current_display_picture = target;

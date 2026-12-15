@@ -39,6 +39,7 @@ public:
     virtual void ref_surface(int idx) = 0;
     virtual void unref_surface(int idx) = 0;
     [[nodiscard]] virtual VASurfaceID surface_id(int idx) const = 0;
+    [[nodiscard]] virtual uint64_t pool_generation() const = 0;
     // Runs vaBeginPicture(target), populate(BufferList), vaRenderPicture, vaEndPicture.
     virtual bool submit_picture(VASurfaceID target, const std::function<bool(BufferList&, std::string*)>& populate,
                                 std::string* err) = 0;

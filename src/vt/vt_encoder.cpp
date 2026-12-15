@@ -126,13 +126,25 @@ void VtEncoder::compression_callback(void* output_callback_ref_con, void* /*sour
     CMBlockBufferRef block = CMSampleBufferGetDataBuffer(sample_buffer);
     if (!block) return;
 
+    size_t length_at_offset = 0;
     size_t total_len = 0;
     char* data_ptr = nullptr;
-    if (CMBlockBufferGetDataPointer(block, 0, nullptr, &total_len, &data_ptr) != noErr || !data_ptr) {
+    if (CMBlockBufferGetDataPointer(block, 0, &length_at_offset, &total_len, &data_ptr) != noErr) {
         return;
     }
-
-    const auto* bytes = reinterpret_cast<const uint8_t*>(data_ptr);
+    std::vector<uint8_t> contiguous;
+    const uint8_t* bytes = nullptr;
+    if (data_ptr && length_at_offset >= total_len) {
+        bytes = reinterpret_cast<const uint8_t*>(data_ptr);
+    } else if (total_len > 0) {
+        contiguous.resize(total_len);
+        if (CMBlockBufferCopyDataBytes(block, 0, total_len, contiguous.data()) != noErr) {
+            return;
+        }
+        bytes = contiguous.data();
+    } else {
+        return;
+    }
     size_t offset = 0;
     while (offset + 4 <= total_len) {
         uint32_t nal_len = (uint32_t(bytes[offset + 0]) << 24) |

@@ -94,6 +94,10 @@ public:
     bool flag() noexcept { return u(1) != 0; }
 
     uint32_t ue() noexcept {
+        if (!ok_ || bit_pos_ >= data_.size() * 8) {
+            ok_ = false;
+            return 0;
+        }
         uint32_t zeros = 0;
         while (bit_pos_ < data_.size() * 8 && !flag()) {
             if (++zeros > 31) {
@@ -114,6 +118,10 @@ public:
     }
 
     int32_t su(uint32_t bits) noexcept {
+        if (bits == 0 || bits >= 32) {
+            ok_ = false;
+            return 0;
+        }
         const uint32_t v = u(bits);
         const uint32_t sign_mask = 1u << (bits - 1);
         if (v & sign_mask) return int32_t(v) - int32_t(1u << bits);
@@ -122,6 +130,10 @@ public:
 
     uint32_t ns(uint32_t n) noexcept {
         if (n <= 1) return 0;
+        if (n >= (1u << 31)) {
+            ok_ = false;
+            return 0;
+        }
         uint32_t w = 0;
         uint32_t temp = n;
         while (temp > 0) {

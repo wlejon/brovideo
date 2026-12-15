@@ -193,6 +193,10 @@ bool MfDecoder::decode(std::span<const uint8_t> packet, int64_t pts_ns, Picture&
 }
 
 bool MfDecoder::feed(std::span<const uint8_t> bitstream, int64_t pts_ns, std::string* err) {
+    if (bitstream.size() > 0x7fffffffu) {
+        if (err) *err = "input bitstream exceeds maximum Media Foundation buffer size";
+        return false;
+    }
     ComPtr<IMFMediaBuffer> buf;
     HRESULT hr = MFCreateMemoryBuffer(DWORD(bitstream.size()), &buf);
     if (FAILED(hr)) return fail(err, "MFCreateMemoryBuffer", hr);

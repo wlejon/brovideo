@@ -231,6 +231,10 @@ private:
             return false;
         }
         s.max_num_ref_frames = r.ue();
+        if (s.max_num_ref_frames > 16) {
+            if (err) *err = "H.264 max_num_ref_frames out of range";
+            return false;
+        }
         s.gaps_in_frame_num_value_allowed_flag = r.flag();
         s.pic_width_in_mbs_minus1 = r.ue();
         s.pic_height_in_map_units_minus1 = r.ue();
@@ -248,28 +252,33 @@ private:
             if (err) *err = "truncated H.264 SPS";
             return false;
         }
-        const uint32_t mbs_h = (s.pic_height_in_map_units_minus1 + 1) * (s.frame_mbs_only_flag ? 1u : 2u);
-        s.coded_width = (s.pic_width_in_mbs_minus1 + 1) * 16;
-        s.coded_height = mbs_h * 16;
-        if (s.coded_width == 0 || s.coded_height == 0 || s.coded_width > 16384 || s.coded_height > 16384) {
+        const uint64_t mbs_w = uint64_t(s.pic_width_in_mbs_minus1) + 1u;
+        const uint64_t mbs_h = (uint64_t(s.pic_height_in_map_units_minus1) + 1u) * (s.frame_mbs_only_flag ? 1u : 2u);
+        const uint64_t coded_w = mbs_w * 16u;
+        const uint64_t coded_h = mbs_h * 16u;
+        if (coded_w == 0 || coded_h == 0 || coded_w > 16384 || coded_h > 16384) {
             if (err) *err = "invalid H.264 picture dimensions";
             return false;
         }
-        const uint32_t sub_w = (s.chroma_format_idc == 1 || s.chroma_format_idc == 2) ? 2u : 1u;
-        const uint32_t sub_h = (s.chroma_format_idc == 1) ? 2u : 1u;
-        const uint32_t crop_unit_x = (s.chroma_format_idc == 0 || s.separate_colour_plane_flag) ? 1u : sub_w;
-        const uint32_t crop_unit_y =
+        s.coded_width = uint32_t(coded_w);
+        s.coded_height = uint32_t(coded_h);
+        const uint64_t sub_w = (s.chroma_format_idc == 1 || s.chroma_format_idc == 2) ? 2u : 1u;
+        const uint64_t sub_h = (s.chroma_format_idc == 1) ? 2u : 1u;
+        const uint64_t crop_unit_x = (s.chroma_format_idc == 0 || s.separate_colour_plane_flag) ? 1u : sub_w;
+        const uint64_t crop_unit_y =
             ((s.chroma_format_idc == 0 || s.separate_colour_plane_flag) ? 1u : sub_h) * (s.frame_mbs_only_flag ? 1u : 2u);
-        const uint32_t cx = (crop_l + crop_r) * crop_unit_x;
-        const uint32_t cy = (crop_t + crop_b) * crop_unit_y;
-        if (cx >= s.coded_width || cy >= s.coded_height) {
+        const uint64_t vis_x = uint64_t(crop_l) * crop_unit_x;
+        const uint64_t vis_y = uint64_t(crop_t) * crop_unit_y;
+        const uint64_t cx = (uint64_t(crop_l) + uint64_t(crop_r)) * crop_unit_x;
+        const uint64_t cy = (uint64_t(crop_t) + uint64_t(crop_b)) * crop_unit_y;
+        if (cx >= coded_w || cy >= coded_h || vis_x >= coded_w || vis_y >= coded_h) {
             if (err) *err = "invalid H.264 crop offsets";
             return false;
         }
-        s.vis_x = crop_l * crop_unit_x;
-        s.vis_y = crop_t * crop_unit_y;
-        s.vis_w = s.coded_width - cx;
-        s.vis_h = s.coded_height - cy;
+        s.vis_x = uint32_t(vis_x);
+        s.vis_y = uint32_t(vis_y);
+        s.vis_w = uint32_t(coded_w - cx);
+        s.vis_h = uint32_t(coded_h - cy);
         s.valid = true;
         sps_[s.seq_parameter_set_id] = s;
         return true;
@@ -731,9 +740,13 @@ private:
 
             if ((cur_pps.weighted_pred_flag && (slice_type == 0 || slice_type == 3)) ||
                 (cur_pps.weighted_bipred_idc == 1 && slice_type == 1)) {
-                sp.luma_log2_weight_denom = uint8_t(r.ue());
+                const uint32_t luma_wd = r.ue();
+                if (luma_wd > 7) return false;
+                sp.luma_log2_weight_denom = uint8_t(luma_wd);
                 if (cur_sps.chroma_format_idc != 0 && !cur_sps.separate_colour_plane_flag) {
-                    sp.chroma_log2_weight_denom = uint8_t(r.ue());
+                    const uint32_t chroma_wd = r.ue();
+                    if (chroma_wd > 7) return false;
+                    sp.chroma_log2_weight_denom = uint8_t(chroma_wd);
                 }
                 const int16_t def_luma = int16_t(1 << sp.luma_log2_weight_denom);
                 const int16_t def_chroma = int16_t(1 << sp.chroma_log2_weight_denom);
@@ -855,8 +868,17 @@ private:
         }
 
         VASurfaceID target = VA_INVALID_SURFACE;
+        const uint64_t gen_before = session_->pool_generation();
         const int surf_idx = session_->acquire_surface(sps->coded_width, sps->coded_height, target, err);
         if (surf_idx < 0) return false;
+        if (gen_before != 0 && session_->pool_generation() != gen_before) {
+            // Surface pool was recreated: old DPB surface IDs were destroyed.
+            dpb_.clear();
+            if (!pic_idr) {
+                if (err) *err = "H.264 resolution changed on non-IDR picture";
+                return false;
+            }
+        }
 
         VAPictureParameterBufferH264 pp{};
         pp.CurrPic.picture_id = target;

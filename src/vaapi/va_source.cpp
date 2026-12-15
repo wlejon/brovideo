@@ -161,6 +161,7 @@ bool UploadSurface::create(VADisplay dpy, uint32_t width, uint32_t height, uint3
         fmt.blue_mask = bgra ? 0x000000ff : 0x00ff0000;
         fmt.alpha_mask = 0xff000000;
         if (!va_check(vaCreateImage(dpy, &fmt, int(width), int(height), &image_), "vaCreateImage (RGB)", err)) {
+            reset();
             return false;
         }
     }
