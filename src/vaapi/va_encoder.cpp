@@ -81,6 +81,17 @@ protected:
         if (frame.width == 0 || frame.height == 0) return fail(err, "frame is empty");
         if (!display_ && !open_session(frame, err)) return false;
 
+        // Fast path: CPU NV12 frames go straight into the encoder's NV12 input surface.
+        if (frame.is_cpu() && frame.cpu_format == PixelFormat::NV12) {
+            if (!upload_.upload_nv12(display_->get(), input_, sp_.width, sp_.height, frame, err)) return false;
+            release();
+            const detail::QualityBoost boost =
+                roi_regions_ ? detail::damage_boost(frame, keyframe, sp_.width, sp_.height, codec_alignment_roi(),
+                                                    roi_regions_, budget_.scale())
+                             : detail::QualityBoost{};
+            return encode_picture(keyframe, out, err, &boost);
+        }
+
         // The source surface, then the conversion into the encoder's input.
         VASurfaceID src = VA_INVALID_SURFACE;
         ImportedSurface imported;

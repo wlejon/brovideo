@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
@@ -213,10 +214,127 @@ bool UploadSurface::upload(VADisplay dpy, const Frame& frame, std::string* err) 
     return ok;
 }
 
+bool UploadSurface::upload_nv12(VADisplay dpy, VASurfaceID dst, uint32_t out_w, uint32_t out_h, const Frame& frame,
+                                std::string* err) {
+    if (!frame.cpu) {
+        if (err) *err = "CPU frame has no pixels";
+        return false;
+    }
+    if (frame.width < 2 || frame.height < 2 || out_w < 2 || out_h < 2 || (out_w & 1u) != 0 || (out_h & 1u) != 0 ||
+        (frame.cpu_stride != 0 && frame.cpu_stride < frame.width)) {
+        if (err) *err = "CPU NV12 frame has invalid dimensions or stride";
+        return false;
+    }
+    dpy_ = dpy;
+
+    VAImage img{};
+    bool derived = false;
+    if (vaDeriveImage(dpy, dst, &img) == VA_STATUS_SUCCESS) {
+        if (img.format.fourcc == VA_FOURCC_NV12 && img.num_planes >= 2 &&
+            uint32_t(img.width) >= out_w && uint32_t(img.height) >= out_h) {
+            derived = true;
+        } else {
+            vaDestroyImage(dpy, img.image_id);
+        }
+    }
+    if (!derived) {
+        if (nv12_image_.image_id == VA_INVALID_ID || nv12_image_.buf == 0 || nv12_w_ != out_w || nv12_h_ != out_h) {
+            if (nv12_image_.image_id != VA_INVALID_ID && nv12_image_.buf != 0) {
+                vaDestroyImage(dpy, nv12_image_.image_id);
+                nv12_image_ = VAImage{};
+                nv12_image_.image_id = VA_INVALID_ID;
+            }
+            VAImageFormat fmt{};
+            fmt.fourcc = VA_FOURCC_NV12;
+            fmt.byte_order = VA_LSB_FIRST;
+            fmt.bits_per_pixel = 12;
+            if (!va_check(vaCreateImage(dpy, &fmt, int(out_w), int(out_h), &nv12_image_), "vaCreateImage (NV12)", err)) {
+                return false;
+            }
+            nv12_w_ = out_w;
+            nv12_h_ = out_h;
+        }
+        img = nv12_image_;
+    }
+
+    void* map = nullptr;
+    bool ok = va_check(vaMapBuffer(dpy, img.buf, &map), "vaMapBuffer (NV12 upload)", err);
+    if (ok) {
+        auto* base = static_cast<uint8_t*>(map);
+        uint8_t* dst_y = base + img.offsets[0];
+        uint8_t* dst_uv = base + img.offsets[1];
+        const size_t dst_y_pitch = img.pitches[0];
+        const size_t dst_uv_pitch = img.pitches[1];
+        const size_t src_pitch = frame.cpu_stride ? size_t(frame.cpu_stride) : size_t((frame.width + 1u) & ~1u);
+        const uint8_t* src_y = frame.cpu;
+        const uint8_t* src_uv = frame.cpu + src_pitch * frame.height;
+
+        if (frame.width == out_w && frame.height == out_h) {
+            for (uint32_t y = 0; y < out_h; ++y) {
+                std::memcpy(dst_y + size_t(y) * dst_y_pitch, src_y + size_t(y) * src_pitch, out_w);
+            }
+            for (uint32_t y = 0; y < out_h / 2; ++y) {
+                std::memcpy(dst_uv + size_t(y) * dst_uv_pitch, src_uv + size_t(y) * src_pitch, out_w);
+            }
+        } else {
+            for (uint32_t y = 0; y < out_h; ++y) {
+                const uint32_t sy = std::min<uint32_t>(uint32_t(uint64_t(y) * frame.height / out_h), frame.height - 1);
+                const uint8_t* srow = src_y + size_t(sy) * src_pitch;
+                uint8_t* drow = dst_y + size_t(y) * dst_y_pitch;
+                for (uint32_t x = 0; x < out_w; ++x) {
+                    const uint32_t sx = std::min<uint32_t>(uint32_t(uint64_t(x) * frame.width / out_w), frame.width - 1);
+                    drow[x] = srow[sx];
+                }
+            }
+            const uint32_t src_ch_h = (frame.height + 1) / 2;
+            const uint32_t src_ch_w = (frame.width + 1) / 2;
+            for (uint32_t y = 0; y < out_h / 2; ++y) {
+                const uint32_t sy = std::min<uint32_t>(uint32_t(uint64_t(y) * src_ch_h / (out_h / 2)), src_ch_h - 1);
+                const uint8_t* srow = src_uv + size_t(sy) * src_pitch;
+                uint8_t* drow = dst_uv + size_t(y) * dst_uv_pitch;
+                for (uint32_t x = 0; x < out_w / 2; ++x) {
+                    const uint32_t sx = std::min<uint32_t>(uint32_t(uint64_t(x) * src_ch_w / (out_w / 2)), src_ch_w - 1);
+                    drow[x * 2 + 0] = srow[sx * 2 + 0];
+                    drow[x * 2 + 1] = srow[sx * 2 + 1];
+                }
+            }
+        }
+        // Fill coded alignment padding beyond visible area with limited-range black.
+        if (derived) {
+            const uint32_t img_w = uint32_t(img.width);
+            const uint32_t img_h = uint32_t(img.height);
+            if (img_w > out_w) {
+                for (uint32_t y = 0; y < out_h; ++y)
+                    std::memset(dst_y + size_t(y) * dst_y_pitch + out_w, 16, img_w - out_w);
+                for (uint32_t y = 0; y < out_h / 2; ++y)
+                    std::memset(dst_uv + size_t(y) * dst_uv_pitch + out_w, 128, img_w - out_w);
+            }
+            if (img_h > out_h) {
+                for (uint32_t y = out_h; y < img_h; ++y)
+                    std::memset(dst_y + size_t(y) * dst_y_pitch, 16, img_w);
+                for (uint32_t y = out_h / 2; y < img_h / 2; ++y)
+                    std::memset(dst_uv + size_t(y) * dst_uv_pitch, 128, img_w);
+            }
+        }
+        ok = va_check(vaUnmapBuffer(dpy, img.buf), "vaUnmapBuffer (NV12 upload)", err);
+    }
+    if (derived) {
+        vaDestroyImage(dpy, img.image_id);
+    } else if (ok) {
+        ok = va_check(vaPutImage(dpy, dst, nv12_image_.image_id, 0, 0, out_w, out_h, 0, 0, out_w, out_h),
+                      "vaPutImage (NV12)", err);
+    }
+    return ok;
+}
+
 void UploadSurface::reset() {
     if (image_.image_id != VA_INVALID_ID && image_.buf != 0 && dpy_) vaDestroyImage(dpy_, image_.image_id);
     image_ = VAImage{};
     image_.image_id = VA_INVALID_ID;
+    if (nv12_image_.image_id != VA_INVALID_ID && nv12_image_.buf != 0 && dpy_) vaDestroyImage(dpy_, nv12_image_.image_id);
+    nv12_image_ = VAImage{};
+    nv12_image_.image_id = VA_INVALID_ID;
+    nv12_w_ = nv12_h_ = 0;
     if (id_ != VA_INVALID_SURFACE) vaDestroySurfaces(dpy_, &id_, 1);
     id_ = VA_INVALID_SURFACE;
     derive_ = false;

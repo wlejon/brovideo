@@ -47,6 +47,10 @@ public:
     // Copies the frame's rows into the surface. When this returns, the
     // frame's memory is no longer needed.
     bool upload(VADisplay dpy, const Frame& frame, std::string* err);
+    // Copies a CPU NV12 frame straight into an encoder's NV12 input surface
+    // (`out_w` x `out_h` visible area), bypassing RGB->YUV VideoProc.
+    bool upload_nv12(VADisplay dpy, VASurfaceID dst, uint32_t out_w, uint32_t out_h, const Frame& frame,
+                     std::string* err);
     void reset();
     [[nodiscard]] VASurfaceID id() const { return id_; }
 
@@ -60,6 +64,9 @@ private:
     uint32_t width_ = 0;
     uint32_t height_ = 0;
     uint32_t fourcc_ = 0;        // VA_FOURCC_RGBA or VA_FOURCC_BGRA
+    VAImage nv12_image_{};       // staging NV12 image when dst cannot be derived directly
+    uint32_t nv12_w_ = 0;
+    uint32_t nv12_h_ = 0;
 };
 
 // The VA fourcc of a supported dmabuf DRM format, 0 if unsupported.
