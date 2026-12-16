@@ -77,7 +77,8 @@ public:
 
     uint32_t u(uint32_t bits) noexcept {
         if (bits == 0) return 0;
-        if (bits > 32 || bit_pos_ + bits > data_.size() * 8) {
+        const size_t total_bits = data_.size() * 8;
+        if (!ok_ || bits > 32 || bit_pos_ > total_bits || bits > total_bits - bit_pos_) {
             ok_ = false;
             return 0;
         }
@@ -108,12 +109,13 @@ public:
         if (!ok_) return 0;
         if (zeros == 0) return 0;
         const uint32_t suffix = u(zeros);
+        if (!ok_) return 0;
         return ((1u << zeros) - 1u) + suffix;
     }
 
     int32_t se() noexcept {
         const uint32_t v = ue();
-        if (v == 0) return 0;
+        if (!ok_ || v == 0) return 0;
         return (v & 1u) ? int32_t((v + 1u) >> 1) : -int32_t(v >> 1);
     }
 
@@ -158,14 +160,14 @@ public:
     }
 
     void align_byte() noexcept {
-        while (bit_pos_ & 7) {
+        while (ok_ && (bit_pos_ & 7)) {
             if (flag()) ok_ = false;
         }
     }
 
     void hevc_byte_alignment() noexcept {
         if (!flag()) ok_ = false;
-        while (bit_pos_ & 7) {
+        while (ok_ && (bit_pos_ & 7)) {
             if (flag()) ok_ = false;
         }
     }

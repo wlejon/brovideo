@@ -265,7 +265,9 @@ private:
         }
         // A coded picture is far below the raw size at any sane bitrate;
         // the raw size bounds even a worst-case keyframe.
-        const uint32_t coded_size = sp_.coded_width * sp_.coded_height * 3 / 2 + (1u << 16);
+        const uint64_t coded_size_64 = uint64_t(sp_.coded_width) * sp_.coded_height * 3 / 2 + (1u << 16);
+        if (coded_size_64 > UINT32_MAX) return close_session(), fail(err, "coded buffer size overflow");
+        const uint32_t coded_size = uint32_t(coded_size_64);
         if (!va_check(vaCreateBuffer(dpy, context_, VAEncCodedBufferType, coded_size, 1, nullptr, &coded_),
                       "vaCreateBuffer (coded)", err)) {
             return close_session(), false;

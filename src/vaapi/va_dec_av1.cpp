@@ -17,9 +17,10 @@
 namespace brovideo::vaapi {
 namespace {
 
-uint32_t tile_log2(uint32_t blk_size, uint32_t target) {
+uint32_t tile_log2(uint32_t blk_size, uint32_t target) noexcept {
+    if (blk_size == 0) return 0;
     uint32_t k = 0;
-    while ((blk_size << k) < target) ++k;
+    while (k < 31 && (uint64_t(blk_size) << k) < target) ++k;
     return k;
 }
 
@@ -64,7 +65,7 @@ struct RefSlot {
 class Av1Decoder final : public DecodeCodec {
 public:
     ~Av1Decoder() override { clear_refs(); }
-    void reset() override { clear_refs(); have_frame_header_ = false; }
+    void reset() override { clear_refs(); session_ = nullptr; have_frame_header_ = false; }
 
     bool decode_packet(std::span<const uint8_t> packet, DecodeSession& session, DecodedUnit& out,
                        std::string* err) override {
@@ -502,6 +503,12 @@ private:
         const bool disable_frame_end_update_cdf =
             (seq_.reduced_still_picture_header || disable_cdf_update) ? true : r.flag();
 
+        if (!r.ok() || frame_w == 0 || frame_h == 0 || upscaled_w == 0 ||
+            frame_w > 16384 || frame_h > 16384 || upscaled_w > 16384) {
+            if (err) *err = "invalid AV1 frame dimensions";
+            return false;
+        }
+
         // tile_info()
         const uint32_t mi_cols = 2 * ((frame_w + 7) >> 3);
         const uint32_t mi_rows = 2 * ((frame_h + 7) >> 3);
@@ -549,8 +556,10 @@ private:
             }
             tile_cols = i;
             tile_cols_log2 = tile_log2(1, tile_cols);
-            const uint32_t max_area = (min_log2_tiles > 0) ? std::max(max_tile_area_sb >> (min_log2_tiles + 1), 1u)
-                                                           : sb_cols * sb_rows;
+            const uint32_t max_area =
+                (min_log2_tiles > 0 && min_log2_tiles + 1 < 32)
+                    ? std::max(max_tile_area_sb >> (min_log2_tiles + 1), 1u)
+                    : (min_log2_tiles > 0 ? 1u : sb_cols * sb_rows);
             const uint32_t max_h_sb = std::max(max_area / widest_sb, 1u);
             start_sb = 0;
             i = 0;
@@ -562,6 +571,11 @@ private:
             }
             tile_rows = i;
             tile_rows_log2 = tile_log2(1, tile_rows);
+        }
+        if (tile_cols == 0 || tile_rows == 0 || tile_cols > 64 || tile_rows > 64 ||
+            tile_cols_log2 + tile_rows_log2 > 12) {
+            if (err) *err = "invalid AV1 tile grid";
+            return false;
         }
         pp_.tile_cols = uint8_t(tile_cols);
         pp_.tile_rows = uint8_t(tile_rows);
@@ -860,7 +874,7 @@ private:
         for (uint32_t t = tg_start; t <= tg_end; ++t) {
             size_t tile_size = 0;
             if (t < tg_end) {
-                if (pos + tile_size_bytes_ > tg_payload.size()) {
+                if (tile_size_bytes_ > tg_payload.size() - pos) {
                     if (err) *err = "truncated AV1 tile size";
                     return false;
                 }
@@ -874,7 +888,7 @@ private:
                 if (pos > tg_payload.size()) return false;
                 tile_size = tg_payload.size() - pos;
             }
-            if (tile_size == 0 || pos + tile_size > tg_payload.size()) {
+            if (tile_size == 0 || tile_size > tg_payload.size() - pos) {
                 if (err) *err = "invalid AV1 tile data size";
                 return false;
             }
@@ -969,14 +983,8 @@ private:
     std::vector<VASliceParameterBufferAV1> tiles_;
     bool have_frame_header_ = false;
     uint8_t refresh_frame_flags_ = 0;
-    uint32_t tile_cols_log2_ = 0;
-    uint32_t tile_rows_log2_ = 0;
-    uint32_t tile_size_bytes_ = 4;
-    uint32_t cur_upscaled_w_ = 0;
-    uint32_t cur_frame_w_ = 0;
-    uint32_t cur_frame_h_ = 0;
-    uint32_t cur_render_w_ = 0;
-    uint32_t cur_render_h_ = 0;
+    uint32_t tile_cols_log2_ = 0, tile_rows_log2_ = 0, tile_size_bytes_ = 4;
+    uint32_t cur_upscaled_w_ = 0, cur_frame_w_ = 0, cur_frame_h_ = 0, cur_render_w_ = 0, cur_render_h_ = 0;
 };
 
 }  // namespace

@@ -52,7 +52,8 @@ struct DmabufHold {
         if (pool && surface_idx >= 0 && size_t(surface_idx) < pool->refs.size()) {
             pool->refs[size_t(surface_idx)].fetch_add(1, std::memory_order_acq_rel);
         }
-        for (uint32_t i = 0; i < desc.num_objects; ++i) {
+        const uint32_t obj_count = std::min<uint32_t>(desc.num_objects, 4u);
+        for (uint32_t i = 0; i < obj_count; ++i) {
             if (desc.objects[i].fd >= 0) fds.push_back(desc.objects[i].fd);
         }
     }
@@ -171,6 +172,10 @@ private:
     }
 
     bool ensure_pool(uint32_t coded_w, uint32_t coded_h, std::string* err) {
+        if (coded_w == 0 || coded_h == 0 || coded_w > 16384 || coded_h > 16384) {
+            if (err) *err = "invalid VA decode surface dimensions";
+            return false;
+        }
         const uint32_t align = std::max(codec_alignment(codec()), std::max(caps_.align_width, caps_.align_height));
         const uint32_t alloc_w = align_up(coded_w, std::max(16u, caps_.align_width));
         const uint32_t alloc_h = align_up(coded_h, std::max(16u, caps_.align_height));
@@ -319,7 +324,7 @@ private:
         const uint32_t h = unit.vis_h;
         const size_t x0 = unit.vis_x & ~1u;
         const size_t y0 = unit.vis_y & ~1u;
-        if (w == 0 || h == 0 || x0 > img.width || y0 > img.height ||
+        if (img.num_planes < 2 || w == 0 || h == 0 || x0 > img.width || y0 > img.height ||
             w > img.width - x0 || h > img.height - y0) {
             vaUnmapBuffer(dpy, img.buf);
             if (derived) vaDestroyImage(dpy, img.image_id);
@@ -328,6 +333,18 @@ private:
         }
         const uint32_t stride = (w + 1u) & ~1u;
         const uint32_t chroma_rows = (h + 1u) / 2u;
+        const size_t y_pitch = img.pitches[0];
+        const size_t uv_pitch = img.pitches[1];
+        if (img.data_size > 0) {
+            const uint64_t y_end = uint64_t(img.offsets[0]) + uint64_t(y0 + h) * y_pitch;
+            const uint64_t uv_end = uint64_t(img.offsets[1]) + uint64_t(y0 / 2 + chroma_rows) * uv_pitch;
+            if (y_end > img.data_size || uv_end > img.data_size) {
+                vaUnmapBuffer(dpy, img.buf);
+                if (derived) vaDestroyImage(dpy, img.image_id);
+                if (err) *err = "VAImage plane offsets/pitches exceed mapped buffer size";
+                return false;
+            }
+        }
         out.width = w;
         out.height = h;
         out.format = PixelFormat::NV12;
@@ -340,8 +357,6 @@ private:
         const auto* base = static_cast<const uint8_t*>(map);
         const uint8_t* y_src = base + img.offsets[0];
         const uint8_t* uv_src = base + img.offsets[1];
-        const size_t y_pitch = img.pitches[0];
-        const size_t uv_pitch = img.pitches[1];
         const size_t copy_y = std::min<size_t>(w, y_pitch > x0 ? y_pitch - x0 : 0);
         const size_t copy_uv = std::min<size_t>(stride, uv_pitch > x0 ? uv_pitch - x0 : 0);
 
@@ -387,10 +402,13 @@ private:
         out.gpu.coded_width = desc.width;
         out.gpu.coded_height = desc.height;
         uint32_t plane_idx = 0;
-        for (uint32_t l = 0; l < desc.num_layers; ++l) {
-            for (uint32_t p = 0; p < desc.layers[l].num_planes && plane_idx < 4; ++p) {
+        const uint32_t num_layers = std::min<uint32_t>(desc.num_layers, 4u);
+        const uint32_t num_objects = std::min<uint32_t>(desc.num_objects, 4u);
+        for (uint32_t l = 0; l < num_layers; ++l) {
+            const uint32_t num_planes = std::min<uint32_t>(desc.layers[l].num_planes, 4u);
+            for (uint32_t p = 0; p < num_planes && plane_idx < 4; ++p) {
                 const uint32_t obj = desc.layers[l].object_index[p];
-                out.gpu.planes[plane_idx].fd = (obj < desc.num_objects) ? desc.objects[obj].fd : -1;
+                out.gpu.planes[plane_idx].fd = (obj < num_objects) ? desc.objects[obj].fd : -1;
                 out.gpu.planes[plane_idx].offset = desc.layers[l].offset[p];
                 out.gpu.planes[plane_idx].pitch = desc.layers[l].pitch[p];
                 ++plane_idx;

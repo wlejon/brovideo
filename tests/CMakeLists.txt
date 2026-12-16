@@ -17,6 +17,15 @@ function(brovideo_test name)
 endfunction()
 
 brovideo_test(test_raw TIMEOUT 120)
+brovideo_test(test_bitstream_fuzz TIMEOUT 180)
+target_include_directories(test_bitstream_fuzz PRIVATE ${PROJECT_SOURCE_DIR}/src)
+if(BROVIDEO_WITH_VAAPI)
+    target_compile_definitions(test_bitstream_fuzz PRIVATE
+        BROVIDEO_HAVE_VAAPI
+        BROVIDEO_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+    )
+    target_link_libraries(test_bitstream_fuzz PRIVATE PkgConfig::BROVIDEO_VA)
+endif()
 
 add_library(brovideo_c_headers_check STATIC test_c_headers.c)
 target_link_libraries(brovideo_c_headers_check PRIVATE brovideo)

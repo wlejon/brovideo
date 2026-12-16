@@ -97,6 +97,7 @@ if(UNIX AND NOT APPLE)
             src/vaapi/va_av1.cpp
             src/vaapi/va_decoder.cpp
             src/vaapi/va_dec_h264.cpp
+            src/vaapi/va_dec_hevc_parse.cpp
             src/vaapi/va_dec_hevc.cpp
             src/vaapi/va_dec_av1.cpp
         )

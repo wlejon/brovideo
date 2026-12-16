@@ -332,8 +332,15 @@ BROVIDEO_API bool brovideo_encoder_encode(brovideo_encoder_t* enc,
                                           brovideo_release_fn release_cb,
                                           void* release_userdata,
                                           brovideo_packet_t* out_pkt) {
+    bool released = false;
+    auto release_once = [&]() noexcept {
+        if (!released) {
+            released = true;
+            if (release_cb) release_cb(release_userdata);
+        }
+    };
     if (!enc || !enc->encoder || !frame || !out_pkt) {
-        if (release_cb) release_cb(release_userdata);
+        release_once();
         if (enc) enc->last_error = "invalid argument";
         return false;
     }
@@ -366,13 +373,15 @@ BROVIDEO_API bool brovideo_encoder_encode(brovideo_encoder_t* enc,
         enc->last_error.clear();
         std::function<void()> rel;
         if (release_cb) {
-            rel = [release_cb, release_userdata] { release_cb(release_userdata); };
+            rel = [&] { release_once(); };
         }
         return enc->encoder->encode(f, force_keyframe, rel, out_pkt->packet, &enc->last_error);
     } catch (const std::exception& e) {
+        release_once();
         enc->last_error = e.what();
         return false;
     } catch (...) {
+        release_once();
         enc->last_error = "unknown exception encoding frame";
         return false;
     }

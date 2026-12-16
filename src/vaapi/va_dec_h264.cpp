@@ -37,8 +37,8 @@ void parse_scaling_list(BitReader& r, uint8_t* raster_dst, size_t size, const ui
     int next_scale = 8;
     for (size_t j = 0; j < size; ++j) {
         if (next_scale != 0) {
-            const int32_t delta_scale = r.se();
-            next_scale = (last_scale + delta_scale + 256) % 256;
+            const int64_t delta_scale = r.se();
+            next_scale = int((int64_t(last_scale) + delta_scale) & 255);
             if (j == 0 && next_scale == 0) {
                 for (size_t k = 0; k < size; ++k) raster_dst[scan[k]] = default_zz[k];
                 return;
@@ -109,6 +109,7 @@ public:
 
     void reset() override {
         clear_dpb();
+        session_ = nullptr;
         prev_poc_msb_ = 0;
         prev_poc_lsb_ = 0;
         prev_frame_num_ = 0;
@@ -170,9 +171,11 @@ private:
         }
         if (is_high_profile(s.profile_idc)) {
             s.chroma_format_idc = r.ue();
+            if (s.chroma_format_idc > 3) return false;
             if (s.chroma_format_idc == 3) s.separate_colour_plane_flag = r.flag();
             s.bit_depth_luma_minus8 = r.ue();
             s.bit_depth_chroma_minus8 = r.ue();
+            if (s.bit_depth_luma_minus8 > 6 || s.bit_depth_chroma_minus8 > 6) return false;
             r.flag();  // qpprime_y_zero_transform_bypass_flag
             s.seq_scaling_matrix_present_flag = r.flag();
             if (s.seq_scaling_matrix_present_flag) {
@@ -369,22 +372,22 @@ private:
             prev_frame_num_ = 0;
         }
         if (sps.pic_order_cnt_type == 0) {
-            const uint32_t max_poc_lsb = 1u << (sps.log2_max_pic_order_cnt_lsb_minus4 + 4);
-            int32_t poc_msb = 0;
-            if (poc_lsb < prev_poc_lsb_ && (prev_poc_lsb_ - poc_lsb) >= (max_poc_lsb / 2)) {
-                poc_msb = prev_poc_msb_ + int32_t(max_poc_lsb);
-            } else if (poc_lsb > prev_poc_lsb_ && (poc_lsb - prev_poc_lsb_) > (max_poc_lsb / 2)) {
-                poc_msb = prev_poc_msb_ - int32_t(max_poc_lsb);
-            } else {
-                poc_msb = prev_poc_msb_;
+            const int64_t max_poc_lsb = int64_t(1) << (sps.log2_max_pic_order_cnt_lsb_minus4 + 4);
+            int64_t poc_msb = prev_poc_msb_;
+            if (int64_t(poc_lsb) < int64_t(prev_poc_lsb_) &&
+                (int64_t(prev_poc_lsb_) - int64_t(poc_lsb)) >= (max_poc_lsb / 2)) {
+                poc_msb = int64_t(prev_poc_msb_) + max_poc_lsb;
+            } else if (int64_t(poc_lsb) > int64_t(prev_poc_lsb_) &&
+                       (int64_t(poc_lsb) - int64_t(prev_poc_lsb_)) > (max_poc_lsb / 2)) {
+                poc_msb = int64_t(prev_poc_msb_) - max_poc_lsb;
             }
-            const int32_t top_poc = poc_msb + int32_t(poc_lsb);
-            const int32_t bot_poc = top_poc + delta_poc_bottom;
+            const int64_t top_poc = poc_msb + int64_t(poc_lsb);
+            const int64_t bot_poc = top_poc + int64_t(delta_poc_bottom);
             if (nal_ref_idc != 0) {
-                prev_poc_msb_ = poc_msb;
+                prev_poc_msb_ = static_cast<int32_t>(static_cast<uint64_t>(poc_msb));
                 prev_poc_lsb_ = poc_lsb;
             }
-            return std::min(top_poc, bot_poc);
+            return static_cast<int32_t>(static_cast<uint64_t>(std::min(top_poc, bot_poc)));
         }
         const uint32_t max_frame_num = 1u << (sps.log2_max_frame_num_minus4 + 4);
         uint32_t frame_num_offset = 0;
@@ -396,24 +399,24 @@ private:
         if (sps.pic_order_cnt_type == 2) {
             if (idr) return 0;
             const uint32_t abs_fn = frame_num_offset + frame_num;
-            return int32_t(nal_ref_idc ? 2 * abs_fn : 2 * abs_fn - 1);
+            return static_cast<int32_t>(nal_ref_idc ? 2u * abs_fn : 2u * abs_fn - 1u);
         }
         // pic_order_cnt_type == 1
         uint32_t abs_fn = (sps.num_ref_frames_in_pic_order_cnt_cycle != 0) ? (frame_num_offset + frame_num) : 0;
         if (nal_ref_idc == 0 && abs_fn > 0) --abs_fn;
-        int32_t expected_poc = 0;
+        int64_t expected_poc = 0;
         if (abs_fn > 0) {
             const uint32_t cycle = (abs_fn - 1) / sps.num_ref_frames_in_pic_order_cnt_cycle;
             const uint32_t idx = (abs_fn - 1) % sps.num_ref_frames_in_pic_order_cnt_cycle;
-            int32_t delta_per_cycle = 0;
+            int64_t delta_per_cycle = 0;
             for (uint32_t i = 0; i < sps.num_ref_frames_in_pic_order_cnt_cycle; ++i) {
-                delta_per_cycle += sps.offset_for_ref_frame[i];
+                delta_per_cycle += int64_t(sps.offset_for_ref_frame[i]);
             }
-            expected_poc = int32_t(cycle) * delta_per_cycle;
-            for (uint32_t i = 0; i <= idx; ++i) expected_poc += sps.offset_for_ref_frame[i];
+            expected_poc = static_cast<int64_t>(uint64_t(cycle) * static_cast<uint64_t>(delta_per_cycle));
+            for (uint32_t i = 0; i <= idx; ++i) expected_poc += int64_t(sps.offset_for_ref_frame[i]);
         }
-        if (nal_ref_idc == 0) expected_poc += sps.offset_for_non_ref_pic;
-        return expected_poc + delta_poc0;
+        if (nal_ref_idc == 0) expected_poc += int64_t(sps.offset_for_non_ref_pic);
+        return static_cast<int32_t>(static_cast<uint64_t>(expected_poc + int64_t(delta_poc0)));
     }
 
     void update_pic_nums(uint32_t curr_frame_num, uint32_t max_frame_num) {
@@ -458,14 +461,14 @@ private:
                 if (m.idc == 3 || ref_idx >= 32) break;
                 const DpbEntry* target = nullptr;
                 if (m.idc == 0 || m.idc == 1) {
-                    const int32_t diff = int32_t(m.val + 1);
-                    int32_t pn_no_wrap = (m.idc == 0) ? (pic_num_pred - diff) : (pic_num_pred + diff);
-                    if (pn_no_wrap < 0) pn_no_wrap += int32_t(max_frame_num);
-                    if (pn_no_wrap >= int32_t(max_frame_num)) pn_no_wrap -= int32_t(max_frame_num);
-                    pic_num_pred = pn_no_wrap;
-                    const int32_t pn = (pn_no_wrap > int32_t(curr_frame_num))
-                                           ? (pn_no_wrap - int32_t(max_frame_num))
-                                           : pn_no_wrap;
+                    const int64_t diff = int64_t(m.val) + 1;
+                    int64_t pn_no_wrap = (m.idc == 0) ? (int64_t(pic_num_pred) - diff) : (int64_t(pic_num_pred) + diff);
+                    const int64_t mfn = int64_t(max_frame_num);
+                    if (pn_no_wrap < 0) pn_no_wrap = ((pn_no_wrap % mfn) + mfn) % mfn;
+                    if (pn_no_wrap >= mfn) pn_no_wrap %= mfn;
+                    pic_num_pred = int32_t(pn_no_wrap);
+                    const int32_t pn =
+                        (pn_no_wrap > int64_t(curr_frame_num)) ? int32_t(pn_no_wrap - mfn) : int32_t(pn_no_wrap);
                     for (const auto& e : dpb_) {
                         if (!e.long_term && e.pic_num == pn) {
                             target = &e;
@@ -544,9 +547,9 @@ private:
         if (adaptive_marking) {
             for (const MmcoOp& m : mmcos) {
                 if (m.op == 1) {
-                    const int32_t target_pn = int32_t(curr_frame_num) - int32_t(m.val1 + 1);
+                    const int64_t target_pn = int64_t(curr_frame_num) - (int64_t(m.val1) + 1);
                     for (auto it = dpb_.begin(); it != dpb_.end(); ++it) {
-                        if (!it->long_term && it->pic_num == target_pn) {
+                        if (!it->long_term && int64_t(it->pic_num) == target_pn) {
                             session_->unref_surface(it->surface_idx);
                             dpb_.erase(it);
                             break;
@@ -561,7 +564,7 @@ private:
                         }
                     }
                 } else if (m.op == 3) {
-                    const int32_t target_pn = int32_t(curr_frame_num) - int32_t(m.val1 + 1);
+                    const int64_t target_pn = int64_t(curr_frame_num) - (int64_t(m.val1) + 1);
                     for (auto it = dpb_.begin(); it != dpb_.end(); ++it) {
                         if (it->long_term && it->long_term_frame_idx == m.val2) {
                             session_->unref_surface(it->surface_idx);
@@ -570,14 +573,14 @@ private:
                         }
                     }
                     for (auto& e : dpb_) {
-                        if (!e.long_term && e.pic_num == target_pn) {
+                        if (!e.long_term && int64_t(e.pic_num) == target_pn) {
                             e.long_term = true;
                             e.long_term_frame_idx = m.val2;
                             break;
                         }
                     }
                 } else if (m.op == 4) {
-                    max_long_term_frame_idx_ = int32_t(m.val1) - 1;
+                    max_long_term_frame_idx_ = (m.val1 == 0) ? -1 : int32_t(std::min<uint32_t>(m.val1 - 1, 16u));
                     for (auto it = dpb_.begin(); it != dpb_.end();) {
                         if (it->long_term && int32_t(it->long_term_frame_idx) > max_long_term_frame_idx_) {
                             session_->unref_surface(it->surface_idx);
@@ -655,9 +658,14 @@ private:
             BitReader r(nal.subspan(1), true, 1024);
 
             const uint32_t first_mb_in_slice = r.ue();
-            const uint32_t slice_type = r.ue() % 5;
+            const uint32_t raw_slice_type = r.ue();
+            if (!r.ok() || raw_slice_type > 9) {
+                if (err) *err = "H.264 slice_type out of range";
+                return false;
+            }
+            const uint32_t slice_type = raw_slice_type % 5;
             const uint32_t pps_id = r.ue();
-            if (pps_id >= 256 || !pps_[pps_id].valid) {
+            if (!r.ok() || pps_id >= 256 || !pps_[pps_id].valid) {
                 if (err) *err = "H.264 slice references invalid PPS";
                 return false;
             }
@@ -665,6 +673,10 @@ private:
             const Sps& cur_sps = sps_[cur_pps.seq_parameter_set_id];
             if (!cur_sps.valid) {
                 if (err) *err = "H.264 slice references invalid SPS";
+                return false;
+            }
+            if (sps && cur_pps.seq_parameter_set_id != pps->seq_parameter_set_id) {
+                if (err) *err = "H.264 slices in one picture reference different SPS";
                 return false;
             }
             if (cur_sps.separate_colour_plane_flag) r.u(2);
@@ -833,7 +845,7 @@ private:
                     sp.slice_beta_offset_div2 = int8_t(r.se());
                 }
             }
-            if (!r.ok()) {
+            if (!r.ok() || 8 + r.bit_pos() > nal.size() * 8 || 8 + r.bit_pos() > 0xffffu) {
                 if (err) *err = "invalid H.264 slice header";
                 return false;
             }
@@ -866,6 +878,10 @@ private:
             slices.push_back(ParsedSlice{sp, nal});
         }
 
+        if (!sps || !pps || slices.empty()) {
+            if (err) *err = "H.264 picture has no valid slices";
+            return false;
+        }
         VASurfaceID target = VA_INVALID_SURFACE;
         const uint64_t gen_before = session_->pool_generation();
         const int surf_idx = session_->acquire_surface(sps->coded_width, sps->coded_height, target, err);

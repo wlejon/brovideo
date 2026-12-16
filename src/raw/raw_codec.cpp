@@ -174,7 +174,12 @@ protected:
         return true;
     }
 
-    bool apply_config(const EncoderConfig&, std::string*) override {
+    bool apply_config(const EncoderConfig& c, std::string* err) override {
+        if (c.width == 0 || c.height == 0 || c.width > kMaxDimension || c.height > kMaxDimension ||
+            uint64_t(c.width) * c.height > kMaxPixels) {
+            if (err) *err = "raw encoder dimensions exceed maximum";
+            return false;
+        }
         prev_.clear();  // the next frame is intra anyway
         return true;
     }
@@ -291,7 +296,12 @@ ProbeResult probe_raw() {
     return r;
 }
 
-std::unique_ptr<Encoder> make_encoder(const EncoderConfig& c, const Capability&, std::string*) {
+std::unique_ptr<Encoder> make_encoder(const EncoderConfig& c, const Capability&, std::string* err) {
+    if (c.width == 0 || c.height == 0 || c.width > kMaxDimension || c.height > kMaxDimension ||
+        uint64_t(c.width) * c.height > kMaxPixels) {
+        if (err) *err = "raw encoder dimensions exceed maximum";
+        return nullptr;
+    }
     return std::make_unique<RawEncoder>(c);
 }
 
