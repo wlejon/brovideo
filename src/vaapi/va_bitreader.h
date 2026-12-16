@@ -124,8 +124,8 @@ public:
         }
         const uint32_t v = u(bits);
         const uint32_t sign_mask = 1u << (bits - 1);
-        if (v & sign_mask) return int32_t(v) - int32_t(1u << bits);
-        return int32_t(v);
+        if (v & sign_mask) return static_cast<int32_t>(v - (1u << bits));
+        return static_cast<int32_t>(v);
     }
 
     uint32_t ns(uint32_t n) noexcept {

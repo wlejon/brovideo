@@ -80,8 +80,8 @@ bool parse_st_rps(BitReader& r, uint32_t idx, uint32_t num_sps_rps, const StRps*
     if (inter_pred) {
         uint32_t delta_idx_minus1 = 0;
         if (idx == num_sps_rps) delta_idx_minus1 = r.ue();
-        if (delta_idx_minus1 + 1 > idx) return false;
-        const StRps& ref = sps_rps[idx - (delta_idx_minus1 + 1)];
+        if (delta_idx_minus1 >= idx) return false;
+        const StRps& ref = sps_rps[idx - delta_idx_minus1 - 1];
         const uint32_t sign = r.flag() ? 1 : 0;
         const uint32_t abs_minus1 = r.ue();
         const int32_t delta_rps = (1 - 2 * int32_t(sign)) * int32_t(abs_minus1 + 1);
@@ -670,8 +670,8 @@ private:
                         uint32_t num_lt_sps = 0;
                         if (cur_sps.num_long_term_ref_pics_sps > 0) num_lt_sps = r.ue();
                         const uint32_t num_lt_pics = r.ue();
+                        if (num_lt_sps > 16 || num_lt_pics > 16 || num_lt_sps + num_lt_pics > 16) return false;
                         const uint32_t total_lt = num_lt_sps + num_lt_pics;
-                        if (total_lt > 16) return false;
                         for (uint32_t i = 0; i < total_lt; ++i) {
                             if (i < num_lt_sps) {
                                 if (cur_sps.num_long_term_ref_pics_sps > 1) {

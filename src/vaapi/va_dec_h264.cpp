@@ -606,19 +606,18 @@ private:
                     curr_lt_idx = m.val1;
                 }
             }
-        } else {
-            const size_t max_refs = std::max<size_t>(1, sps.max_num_ref_frames);
-            while (dpb_.size() >= max_refs) {
-                auto oldest = dpb_.end();
-                for (auto it = dpb_.begin(); it != dpb_.end(); ++it) {
-                    if (!it->long_term && (oldest == dpb_.end() || it->pic_num < oldest->pic_num)) {
-                        oldest = it;
-                    }
+        }
+        const size_t max_refs = std::clamp<size_t>(sps.max_num_ref_frames, 1, 16);
+        while (dpb_.size() >= max_refs) {
+            auto oldest = dpb_.end();
+            for (auto it = dpb_.begin(); it != dpb_.end(); ++it) {
+                if (!it->long_term && (oldest == dpb_.end() || it->pic_num < oldest->pic_num)) {
+                    oldest = it;
                 }
-                if (oldest == dpb_.end()) oldest = dpb_.begin();
-                session_->unref_surface(oldest->surface_idx);
-                dpb_.erase(oldest);
             }
+            if (oldest == dpb_.end()) oldest = dpb_.begin();
+            session_->unref_surface(oldest->surface_idx);
+            dpb_.erase(oldest);
         }
         session_->ref_surface(surf_idx);
         DpbEntry e{};

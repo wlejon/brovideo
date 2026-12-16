@@ -125,6 +125,8 @@ public:
                 }
                 if (!parse_tile_group(payload, payload_offset, err)) return false;
             } else if (obu_type == 6) {  // OBU_FRAME
+                tiles_.clear();
+                have_frame_header_ = false;
                 BitReader r(payload, false);
                 bool shown_existing = false;
                 if (!parse_uncompressed_header(r, shown_existing, out, err)) return false;
