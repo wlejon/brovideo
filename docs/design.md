@@ -183,8 +183,11 @@ The headers are the reference; what they promise:
   machine (VA-API: the driver reports the entrypoint and VideoProc; Media
   Foundation: a real keyframe decodes to the right picture), not when a
   driver merely claims it. `unavailable_reason()` says why one is missing.
-  Probing opens devices and takes up to about 15 ms per VA node and about
-  0.6 s for Media Foundation, once per process.
+  Probing opens devices, so each codec and direction is probed on its own,
+  the first time it is asked for, once per process: making an AV1 encoder
+  opens no decoder and no other codec's encoder. `capabilities()` asks for
+  all of them, which takes up to about 15 ms per VA node and several seconds
+  for Media Foundation (a vendor's encoder session is most of a second).
 
 Environment: `$BROVIDEO_HARDWARE=0` makes `Hardware::Prefer` act as `Forbid`
 (software decoding); `$BROVIDEO_VAAPI_DEVICE` names the render node the VA-API
@@ -192,8 +195,9 @@ encoder uses; `$BROVIDEO_VAAPI_DEBUG=1` logs what the VA-API backend sees.
 
 ## Adding a backend
 
-A backend is a `detail::BackendOps` (src/backend.h): a `probe()` that returns
-what it can do here (and, for what it implements but cannot do, why), and
+A backend is a `detail::BackendOps` (src/backend.h): a `probe(codec,
+direction)` that returns what it can do of those here (or, where it implements
+them but cannot, why), and
 `create_encoder` / `create_decoder` for one of the capabilities it reported.
 Adding one (e.g. Vulkan Video) is its sources, its `BROVIDEO_HAVE_*`
 definition in CMakeLists.txt, a declaration in backend.h and one line in

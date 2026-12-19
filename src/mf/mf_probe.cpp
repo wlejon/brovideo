@@ -114,42 +114,34 @@ Capability make_capability(Codec c, Direction dir, bool hardware, const std::str
     return cap;
 }
 
-ProbeResult probe() {
+ProbeResult probe(Codec c, Direction direction) {
     ProbeResult r;
-    std::string err;
-    if (!mf::ensure_started(&err)) {
-        for (Codec c : {Codec::H264, Codec::HEVC, Codec::AV1}) {
-            r.missing.push_back({c, Direction::Encode, err});
-            r.missing.push_back({c, Direction::Decode, err});
+    if (c == Codec::Raw || !mf::ensure_started(&r.missing)) return r;
+    if (direction == Direction::Encode) {
+        std::string adapter, why;
+        if (probe_encodes(c, &adapter, why)) {
+            r.caps.push_back(make_capability(c, direction, true, adapter.empty() ? "D3D11" : adapter + " (D3D11)"));
+        } else {
+            r.missing = "Media Foundation: " + why;
         }
         return r;
     }
-    for (Codec c : {Codec::H264, Codec::HEVC, Codec::AV1}) {
-        std::string enc_adapter, why_enc;
-        if (probe_encodes(c, &enc_adapter, why_enc)) {
-            r.caps.push_back(make_capability(c, Direction::Encode, true,
-                                             enc_adapter.empty() ? "D3D11" : enc_adapter + " (D3D11)"));
-        } else {
-            r.missing.push_back({c, Direction::Encode, "Media Foundation: " + why_enc});
-        }
 
-        bool hw = false;
-        std::string adapter, why_hw, why_sw;
-        const bool hw_ok = probe_decodes(c, true, &hw, &adapter, why_hw);
-        if (hw_ok && hw) {
-            r.caps.push_back(make_capability(c, Direction::Decode, true, adapter.empty() ? "D3D11" : adapter + " (D3D11)"));
-        }
-        if (hw_ok && !hw) {
-            // The MFT would not take the device and decoded in software:
-            // that was the software probe.
-            r.caps.push_back(make_capability(c, Direction::Decode, false, "CPU"));
-        } else if (probe_decodes(c, false, nullptr, nullptr, why_sw)) {
-            r.caps.push_back(make_capability(c, Direction::Decode, false, "CPU"));
-        } else if (!hw_ok) {
-            const std::string why =
-                why_sw.empty() || why_sw == why_hw ? why_hw : why_hw + "; in software: " + why_sw;
-            r.missing.push_back({c, Direction::Decode, "Media Foundation: " + why});
-        }
+    bool hw = false;
+    std::string adapter, why_hw, why_sw;
+    const bool hw_ok = probe_decodes(c, true, &hw, &adapter, why_hw);
+    if (hw_ok && hw) {
+        r.caps.push_back(make_capability(c, direction, true, adapter.empty() ? "D3D11" : adapter + " (D3D11)"));
+    }
+    if (hw_ok && !hw) {
+        // The MFT would not take the device and decoded in software:
+        // that was the software probe.
+        r.caps.push_back(make_capability(c, direction, false, "CPU"));
+    } else if (probe_decodes(c, false, nullptr, nullptr, why_sw)) {
+        r.caps.push_back(make_capability(c, direction, false, "CPU"));
+    } else if (!hw_ok) {
+        r.missing = "Media Foundation: " +
+                    (why_sw.empty() || why_sw == why_hw ? why_hw : why_hw + "; in software: " + why_sw);
     }
     return r;
 }

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <iterator>
 #include <mutex>
 
 namespace brovideo {
@@ -65,26 +66,29 @@ const std::vector<const detail::BackendOps*>& backends() {
 }
 
 struct Probe {
+    std::once_flag once;
     std::vector<Capability> caps;
-    std::vector<detail::Missing> missing;
+    std::string missing;
 };
 
-const Probe& probe() {
-    static Probe p;
-    static std::once_flag once;
-    std::call_once(once, [] {
+constexpr Direction kDirections[] = {Direction::Encode, Direction::Decode};
+
+// What can be done of one codec in one direction, asked of the backends the
+// first time: an AV1 encoder is made without opening the decoders or the
+// other codecs' encoders.
+const Probe& probe(Codec codec, Direction direction) {
+    static Probe all[4][2], none;
+    if (size_t(codec) >= std::size(all)) return none;  // (a number the C API was handed)
+    Probe& p = all[size_t(codec)][direction == Direction::Encode ? 0 : 1];
+    std::call_once(p.once, [&] {
         for (const detail::BackendOps* b : backends()) {
-            detail::ProbeResult r = b->probe();
+            detail::ProbeResult r = b->probe(codec, direction);
             for (Capability& c : r.caps) p.caps.push_back(std::move(c));
-            for (detail::Missing& m : r.missing) p.missing.push_back(std::move(m));
+            if (!r.missing.empty()) p.missing += (p.missing.empty() ? "" : "; ") + r.missing;
         }
-        // Within one codec and direction: hardware first, the backends'
-        // order otherwise.
-        std::stable_sort(p.caps.begin(), p.caps.end(), [](const Capability& a, const Capability& b) {
-            if (a.codec != b.codec) return a.codec < b.codec;
-            if (a.direction != b.direction) return a.direction < b.direction;
-            return a.hardware && !b.hardware;
-        });
+        // Hardware first, the backends' order otherwise.
+        std::stable_sort(p.caps.begin(), p.caps.end(),
+                         [](const Capability& a, const Capability& b) { return a.hardware && !b.hardware; });
     });
     return p;
 }
@@ -104,7 +108,19 @@ bool hardware_allowed() {
 
 }  // namespace
 
-const std::vector<Capability>& capabilities() { return probe().caps; }
+const std::vector<Capability>& capabilities() {
+    static const std::vector<Capability> all = [] {
+        std::vector<Capability> v;
+        for (Codec c : all_codecs()) {
+            for (Direction d : kDirections) {
+                const std::vector<Capability>& caps = probe(c, d).caps;
+                v.insert(v.end(), caps.begin(), caps.end());
+            }
+        }
+        return v;
+    }();
+    return all;
+}
 
 std::vector<Codec> codecs(Direction direction) {
     std::vector<Codec> out;
@@ -117,19 +133,13 @@ std::vector<Codec> codecs(Direction direction) {
 bool supported(Codec codec, Direction direction) { return best(codec, direction) != nullptr; }
 
 const Capability* best(Codec codec, Direction direction) {
-    for (const Capability& c : capabilities()) {
-        if (c.codec == codec && c.direction == direction) return &c;
-    }
-    return nullptr;
+    const std::vector<Capability>& caps = probe(codec, direction).caps;
+    return caps.empty() ? nullptr : &caps.front();
 }
 
 std::string unavailable_reason(Codec codec, Direction direction) {
     if (supported(codec, direction)) return {};
-    std::string why;
-    for (const detail::Missing& m : probe().missing) {
-        if (m.codec == codec && m.direction == direction && !m.why.empty()) why += (why.empty() ? "" : "; ") + m.why;
-    }
-    if (!why.empty()) return why;
+    if (const std::string& why = probe(codec, direction).missing; !why.empty()) return why;
     return std::string("nothing in this build implements ") + codec_name(codec) + " " + direction_word(direction);
 }
 
@@ -144,8 +154,7 @@ std::unique_ptr<Encoder> create_encoder(const EncoderConfig& config, std::string
         return nullptr;
     }
     std::string last;
-    for (const Capability& c : capabilities()) {
-        if (c.codec != config.codec || c.direction != Direction::Encode) continue;
+    for (const Capability& c : probe(config.codec, Direction::Encode).caps) {
         if (!c.hardware && !config.allow_software) continue;
         if (hdr && c.backend != Backend::MediaFoundation) {
             last = std::string("HDR (Bt2100Pq) is encoded by Media Foundation only, not ") + backend_name(c.backend);
@@ -172,8 +181,7 @@ std::unique_ptr<Decoder> create_decoder(const DecoderConfig& config, std::string
     Hardware hw = config.hardware;
     if (hw == Hardware::Prefer && !hardware_allowed()) hw = Hardware::Forbid;
     std::string last;
-    for (const Capability& c : capabilities()) {
-        if (c.codec != config.codec || c.direction != Direction::Decode) continue;
+    for (const Capability& c : probe(config.codec, Direction::Decode).caps) {
         if (hw == Hardware::Require && !c.hardware) continue;
         if (hw == Hardware::Forbid && c.hardware) continue;
         const detail::BackendOps* ops = ops_for(c.backend);

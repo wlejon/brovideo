@@ -52,10 +52,11 @@ struct Capability {
 };
 
 // Everything this build and machine can do, best first for each codec and
-// direction. The first call probes (opens devices, decodes a test picture;
-// up to about a second on Windows) and the result is kept for the process:
-// a codec is listed only when it really works here, not merely when a
-// driver claims it.
+// direction. A codec is listed only when it really works here, not merely
+// when a driver claims it, so the first call probes every codec both ways
+// (opens devices, codes a test picture; several seconds on Windows). Each
+// answer is kept for the process. The calls below that name a codec and a
+// direction, and create_encoder / create_decoder, probe only those.
 [[nodiscard]] const std::vector<Capability>& capabilities();
 // The codecs `direction` is possible for, Raw first, without duplicates.
 [[nodiscard]] std::vector<Codec> codecs(Direction direction);

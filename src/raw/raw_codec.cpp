@@ -282,17 +282,16 @@ private:
     uint32_t height_ = 0;
 };
 
-ProbeResult probe_raw() {
+ProbeResult probe_raw(Codec codec, Direction direction) {
     ProbeResult r;
-    for (Direction d : {Direction::Encode, Direction::Decode}) {
-        Capability c;
-        c.codec = Codec::Raw;
-        c.direction = d;
-        c.backend = Backend::Raw;
-        c.max_width = c.max_height = uint32_t(kMaxDimension);
-        c.device = "CPU";
-        r.caps.push_back(c);
-    }
+    if (codec != Codec::Raw) return r;
+    Capability c;
+    c.codec = codec;
+    c.direction = direction;
+    c.backend = Backend::Raw;
+    c.max_width = c.max_height = uint32_t(kMaxDimension);
+    c.device = "CPU";
+    r.caps.push_back(c);
     return r;
 }
 

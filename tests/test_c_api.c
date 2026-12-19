@@ -36,8 +36,9 @@ static void fill_pattern(uint8_t* rgba, uint32_t w, uint32_t h, uint32_t seed) {
 }
 
 static void test_codec_roundtrip(brovideo_codec_t codec, const char* label) {
-    const uint32_t w = 128;
-    const uint32_t h = 128;
+    /* (NVIDIA's H.264 encoder takes nothing under 145 pixels wide.) */
+    const uint32_t w = 256;
+    const uint32_t h = 256;
     uint8_t* rgba = (uint8_t*)malloc((size_t)w * h * 4);
     check(rgba != NULL, "allocate test frame");
     fill_pattern(rgba, w, h, 17);

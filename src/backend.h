@@ -15,23 +15,19 @@
 
 namespace brovideo::detail {
 
-// A codec / direction a backend implements but cannot do here, and why.
-struct Missing {
-    Codec codec = Codec::Raw;
-    Direction direction = Direction::Encode;
-    std::string why;
-};
-
+// What a backend can do of one codec in one direction. Both empty: it does
+// not implement it.
 struct ProbeResult {
     std::vector<Capability> caps;  // best first
-    std::vector<Missing> missing;
+    std::string missing;           // why it cannot be done here, where it is implemented
 };
 
 struct BackendOps {
     Backend backend = Backend::Raw;
-    // What the backend can do on this machine. Called once per process by
-    // the factory, which keeps the result.
-    ProbeResult (*probe)() = nullptr;
+    // What the backend can do of this codec and direction on this machine,
+    // and nothing else (a driver's session takes up to a second to open).
+    // Called once per process for each by the factory, which keeps the result.
+    ProbeResult (*probe)(Codec, Direction) = nullptr;
     // Makes an encoder / decoder for one of the capabilities the probe
     // reported (null for a backend that does not encode / decode).
     std::unique_ptr<Encoder> (*create_encoder)(const EncoderConfig&, const Capability&, std::string* err) = nullptr;

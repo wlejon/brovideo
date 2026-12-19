@@ -395,54 +395,32 @@ private:
 
 // ---- the backend's factory entry points ------------------------------------------
 
-detail::ProbeResult probe() {
+detail::ProbeResult probe(Codec c, Direction direction) {
     detail::ProbeResult r;
+    const auto& codecs = supported_codecs();
+    if (std::find(codecs.begin(), codecs.end(), c) == codecs.end()) return r;
+    const bool encode = direction == Direction::Encode;
     const auto& nodes = probe_nodes();
-    for (Codec c : supported_codecs()) {
-        bool any = false;
-        for (const NodeCaps& n : nodes) {
-            const CodecCaps* cc = n.find(c);
-            if (!cc) continue;
-            any = true;
-            Capability cap;
-            cap.codec = c;
-            cap.direction = Direction::Encode;
-            cap.backend = Backend::VaApi;
-            cap.hardware = true;
-            cap.max_width = cc->max_width;
-            cap.max_height = cc->max_height;
-            cap.device = n.path + (n.driver.empty() ? "" : " (" + n.driver + ")");
-            r.caps.push_back(std::move(cap));
-        }
-        if (!any) {
-            r.missing.push_back({c, Direction::Encode,
-                                 nodes.empty() ? "VA-API: no render node with a VA driver that has VideoProc and an "
-                                                 "encoder ($BROVIDEO_VAAPI_DEBUG=1 says why)"
-                                               : std::string("VA-API: no render node's driver encodes ") +
-                                                     codec_name(c)});
-        }
-
-        bool any_dec = false;
-        for (const NodeCaps& n : nodes) {
-            const CodecCaps* dc = n.find_decoder(c);
-            if (!dc) continue;
-            any_dec = true;
-            Capability cap;
-            cap.codec = c;
-            cap.direction = Direction::Decode;
-            cap.backend = Backend::VaApi;
-            cap.hardware = true;
-            cap.max_width = dc->max_width;
-            cap.max_height = dc->max_height;
-            cap.device = n.path + (n.driver.empty() ? "" : " (" + n.driver + ")");
-            r.caps.push_back(std::move(cap));
-        }
-        if (!any_dec) {
-            r.missing.push_back({c, Direction::Decode,
-                                 nodes.empty() ? "VA-API: no render node with a VA driver ($BROVIDEO_VAAPI_DEBUG=1 says why)"
-                                               : std::string("VA-API: no render node's driver decodes ") +
-                                                     codec_name(c)});
-        }
+    for (const NodeCaps& n : nodes) {
+        const CodecCaps* cc = encode ? n.find(c) : n.find_decoder(c);
+        if (!cc) continue;
+        Capability cap;
+        cap.codec = c;
+        cap.direction = direction;
+        cap.backend = Backend::VaApi;
+        cap.hardware = true;
+        cap.max_width = cc->max_width;
+        cap.max_height = cc->max_height;
+        cap.device = n.path + (n.driver.empty() ? "" : " (" + n.driver + ")");
+        r.caps.push_back(std::move(cap));
+    }
+    if (!r.caps.empty()) return r;
+    if (!nodes.empty()) {
+        r.missing = std::string("VA-API: no render node's driver ") + (encode ? "encodes " : "decodes ") + codec_name(c);
+    } else {
+        r.missing = encode ? "VA-API: no render node with a VA driver that has VideoProc and an encoder "
+                             "($BROVIDEO_VAAPI_DEBUG=1 says why)"
+                           : "VA-API: no render node with a VA driver ($BROVIDEO_VAAPI_DEBUG=1 says why)";
     }
     return r;
 }

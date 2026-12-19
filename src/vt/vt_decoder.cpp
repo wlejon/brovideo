@@ -433,27 +433,21 @@ Capability make_vt_cap(Codec c, Direction dir, bool hw) {
     return cap;
 }
 
-ProbeResult probe_vt() {
+ProbeResult probe_vt(Codec c, Direction direction) {
     ProbeResult r;
-    for (Codec c : {Codec::H264, Codec::HEVC}) {
-        bool enc_hw = false;
-        std::string why_enc;
-        if (probe_vt_encode(c, &enc_hw, why_enc)) {
-            r.caps.push_back(make_vt_cap(c, Direction::Encode, enc_hw));
-        } else {
-            r.missing.push_back({c, Direction::Encode, "VideoToolbox: " + why_enc});
+    if (c != Codec::H264 && c != Codec::HEVC) return r;
+    bool hw = false;
+    std::string why, why_sw;
+    if (direction == Direction::Encode) {
+        if (probe_vt_encode(c, &hw, why)) r.caps.push_back(make_vt_cap(c, direction, hw));
+        else r.missing = "VideoToolbox: " + why;
+    } else if (probe_vt_decode(c, Hardware::Prefer, &hw, why)) {
+        r.caps.push_back(make_vt_cap(c, direction, hw));
+        if (hw && probe_vt_decode(c, Hardware::Forbid, nullptr, why_sw)) {
+            r.caps.push_back(make_vt_cap(c, direction, false));
         }
-
-        bool dec_hw = false;
-        std::string why_dec_hw, why_dec_sw;
-        if (probe_vt_decode(c, Hardware::Prefer, &dec_hw, why_dec_hw)) {
-            r.caps.push_back(make_vt_cap(c, Direction::Decode, dec_hw));
-            if (dec_hw && probe_vt_decode(c, Hardware::Forbid, nullptr, why_dec_sw)) {
-                r.caps.push_back(make_vt_cap(c, Direction::Decode, false));
-            }
-        } else {
-            r.missing.push_back({c, Direction::Decode, "VideoToolbox: " + why_dec_hw});
-        }
+    } else {
+        r.missing = "VideoToolbox: " + why;
     }
     return r;
 }
