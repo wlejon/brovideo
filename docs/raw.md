@@ -1,33 +1,36 @@
-# The Raw codec
+# The Raw Codec
 
-`Codec::Raw` (value 0) carries RGBA pixels, run-length coded, with predicted
-frames between keyframes so that keyframe handling is exercised exactly as
-with a real codec. It is built in on every platform and runs on the CPU. It
-exists so that whatever carries brovideo packets (broremote's protocol and
-server, for one) runs and is tested everywhere: CI, Windows, a box with no
-hardware encoder. It is not meant for real use.
+`Codec::Raw` (value `0`) carries RGBA8 pixels, run-length coded, with XOR-delta predicted frames between keyframes so keyframe and sync handling behave like a real video codec. It is built in on every platform and runs on the CPU for testing and fallback (not intended for production video streaming).
 
-One packet is one picture:
+## Packet Format
+
+One packet encodes one picture:
 
 ```
-packet := u8 kind                 -- 0 intra (a keyframe), 1 delta (predicted)
+packet := u8 kind                 -- 0 intra (keyframe), 1 delta (predicted)
           varint width, varint height
           token*                  -- until width * height pixels are covered
 token  := varint t                -- n = (t >> 1) + 1 pixels
-          t & 1 = 1: u8[4] pixel  -- that pixel, n times
+          t & 1 = 1: u8[4] pixel  -- that pixel repeated n times
           t & 1 = 0: u8[4 * n]    -- n literal pixels
 ```
 
-`varint` is unsigned LEB128. A pixel is the bytes R, G, B, A (the encoder
-swizzles a BGRA8 frame into that order). In a delta packet each pixel is
-XORed with the same pixel of the previous picture, so unchanged areas are
-runs of zero; a delta packet without a previous picture of the same size is a
-lost sync. A token that runs past the picture, a truncated packet, a width or
-height above 16384, or a picture of more than 8192 × 8192 pixels is malformed.
-After any error the decoder drops its reference, so only a keyframe decodes
-next.
+- `varint` is unsigned LEB128.
+- Each pixel is 4 bytes in `R, G, B, A` order (the encoder swizzles `BGRA8` input to `RGBA8`).
+- In a delta packet, each pixel is XORed with the same pixel from the previous picture so unchanged areas become runs of zero.
 
-The encoder takes CPU frames only, of exactly the configured size (it does
-not scale), and makes a keyframe on its first frame, after a reconfigure or a
-failure, and when one is forced or requested. The decoder's pictures are
-`PixelFormat::RGBA8` in CPU memory, `width * 4` bytes per row.
+## Validation & Error Handling
+
+A packet is rejected as malformed if any of the following hold:
+- `kind` is neither `0` nor `1`.
+- `width` or `height` is `0` or exceeds `16384`.
+- `width * height` exceeds `8192 * 8192` pixels.
+- A delta packet arrives without a previous reference picture of the same dimensions (lost sync).
+- A token runs past `width * height`, the packet is truncated, or trailing bytes remain after the picture.
+
+After any decode error, the decoder drops its reference picture so only a keyframe can decode next.
+
+## Encoder & Decoder Rules
+
+- **Encoder**: accepts CPU frames only (`PixelFormat::RGBA8` or `PixelFormat::BGRA8`), matching the configured width and height (no scaling), with `cpu_stride == 0` or `cpu_stride >= width * 4`. Produces a keyframe on the first frame, after `reconfigure()` or a failure, or when forced/requested. Supports `encode_repeat()`.
+- **Decoder**: outputs `PixelFormat::RGBA8` in `PictureMemory::Cpu` with `stride = width * 4`.
