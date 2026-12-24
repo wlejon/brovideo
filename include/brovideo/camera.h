@@ -37,7 +37,8 @@ struct CameraMode {
     CameraWire wire = CameraWire::Uncompressed;
 };
 
-// One of the camera's own settings. Unset leaves it as it is.
+// The camera's own settings. Unset leaves it as it is; closing the camera puts
+// back what was changed.
 struct CameraControls {
     // Seconds each picture is exposed; 0 hands it back to the camera. A camera
     // left to itself lengthens this in a dim room until pictures blur and,
@@ -49,12 +50,13 @@ struct CameraControls {
 };
 
 struct CameraConfig {
-    std::string id;  // from cameras(); empty: the first
+    std::string id;  // from cameras(), real ones before made-up ones; empty: the first
     // What is wanted. The nearest mode the camera has is taken: the size
     // first, then the rate, then the wire that costs the least to unpack.
     uint32_t width = 1920;
     uint32_t height = 1080;
     double fps = 60.0;
+    std::optional<CameraWire> wire;  // only when two modes are otherwise as good; unset: the least to unpack
     CameraControls controls;
 };
 

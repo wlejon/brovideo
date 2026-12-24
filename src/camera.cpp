@@ -27,7 +27,7 @@ const CameraMode* choose_camera_mode(const std::vector<CameraMode>& modes, const
         // (29.97 is 30.)
         const bool slow = m.fps < config.fps * 0.99;
         const double rate = std::round(std::abs(m.fps - config.fps));
-        return std::make_tuple(small, size, slow, rate, int(m.wire));
+        return std::make_tuple(small, size, slow, rate, config.wire && m.wire != *config.wire, int(m.wire));
     };
     const auto best = std::min_element(modes.begin(), modes.end(),
                                        [&](const CameraMode& a, const CameraMode& b) { return cost(a) < cost(b); });

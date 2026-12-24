@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <map>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -83,6 +84,9 @@ std::vector<Found> find_cameras(std::string* err) {
         out.push_back(std::move(f));
     }
     CoTaskMemFree(found);
+    // Real ones first: a made-up camera (OBS, Camera Hub) hangs off the root bus.
+    std::stable_partition(out.begin(), out.end(),
+                          [](const Found& f) { return f.info.id.rfind("\\\\?\\root#", 0) != 0; });
     return out;
 }
 
@@ -178,6 +182,15 @@ public:
         newest_cv_.notify_one();
         if (thread_.joinable()) thread_.join();
         newest_.Reset();
+        // (Before the reader goes: it shuts the source down with it.)
+        if (source_) {
+            ComPtr<IAMCameraControl> lens;
+            ComPtr<IAMVideoProcAmp> amp;
+            source_.As(&lens);
+            source_.As(&amp);
+            put_back(lens.Get(), lens_before_);
+            put_back(amp.Get(), amp_before_);
+        }
         reader_.Reset();
         if (source_) source_->Shutdown();
     }
@@ -253,19 +266,19 @@ public:
         if (c.exposure) {
             // DirectShow counts exposure in powers of two of a second.
             const bool automatic = *c.exposure <= 0.0;
-            need(set(lens.Get(), CameraControl_Exposure, automatic, [&](const Range& r) {
+            need(set(lens.Get(), lens_before_, CameraControl_Exposure, automatic, [&](const Range& r) {
                      return std::clamp(long(std::lround(std::log2(*c.exposure))), r.least, r.most);
                  }), "exposure");
         }
         if (c.focus) {
-            need(set(lens.Get(), CameraControl_Focus, *c.focus < 0.0, [&](const Range& r) { return r.at(*c.focus); }),
+            need(set(lens.Get(), lens_before_, CameraControl_Focus, *c.focus < 0.0, [&](const Range& r) { return r.at(*c.focus); }),
                  "focus");
         }
         if (c.gain) {
-            need(set(amp.Get(), VideoProcAmp_Gain, false, [&](const Range& r) { return r.at(*c.gain); }), "gain");
+            need(set(amp.Get(), amp_before_, VideoProcAmp_Gain, false, [&](const Range& r) { return r.at(*c.gain); }), "gain");
         }
         if (c.white_balance) {
-            need(set(amp.Get(), VideoProcAmp_WhiteBalance, *c.white_balance <= 0.0, [&](const Range& r) {
+            need(set(amp.Get(), amp_before_, VideoProcAmp_WhiteBalance, *c.white_balance <= 0.0, [&](const Range& r) {
                      return std::clamp(long(std::lround(*c.white_balance)), r.least, r.most);
                  }), "white balance");
         }
@@ -330,15 +343,29 @@ private:
         }
     };
 
+    // What each setting changed here was before: its value and flags. A camera
+    // keeps its settings after a program lets it go, so they are put back.
+    using Before = std::map<long, std::pair<long, long>>;
+
+    template <class Control>
+    static void put_back(Control* control, const Before& before) {
+        if (!control) return;
+        for (const auto& [property, was] : before) control->Set(property, was.first, was.second);
+    }
+
     // IAMCameraControl and IAMVideoProcAmp are alike in all but name; so are
     // their flags (1 automatic, 2 by hand).
     template <class Control, class Value>
-    static bool set(Control* control, long property, bool automatic, Value value) {
+    static bool set(Control* control, Before& before, long property, bool automatic, Value value) {
         Range r;
         long usual = 0, can = 0;
         if (!control || FAILED(control->GetRange(property, &r.least, &r.most, &r.step, &usual, &can))) return false;
         const long flag = automatic ? 1 : 2;
-        return (can & flag) && SUCCEEDED(control->Set(property, automatic ? usual : value(r), flag));
+        long was = 0, was_flag = 0;
+        const bool known = SUCCEEDED(control->Get(property, &was, &was_flag));
+        if (!(can & flag) || FAILED(control->Set(property, automatic ? usual : value(r), flag))) return false;
+        if (known) before.try_emplace(property, was, was_flag);
+        return true;
     }
 
     HRESULT read_format() {
@@ -417,6 +444,7 @@ private:
     ComPtr<ReaderCallback> callback_;
     ComPtr<IMFMediaSource> source_;
     ComPtr<IMFSourceReader> reader_;
+    Before lens_before_, amp_before_;
     Layout layout_;  // the reader's thread's
     std::mutex newest_m_;
     std::condition_variable newest_cv_;

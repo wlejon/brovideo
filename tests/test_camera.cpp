@@ -3,7 +3,7 @@
 //
 //   test_camera                     the checks; opens no camera
 //   test_camera --list              the cameras here and their modes
-//   test_camera --watch [NAME] [WxH@FPS] [EXPOSURE_MS] [BUSY_MS]
+//   test_camera --watch [NAME] [WxH@FPS] [EXPOSURE_MS] [BUSY_MS] [mjpeg]
 //                                   five seconds of one: rate, gaps, delay,
 //                                   each picture held for BUSY_MS
 
@@ -39,6 +39,9 @@ void test_choice() {
     CHECK_EQ(pick(1600, 900, 60), 5);   // larger, not smaller
     CHECK_EQ(pick(7680, 4320, 30), 6);  // the largest there is
     CHECK_EQ(pick(640, 480, 29.97), 0);
+    CameraConfig packed;
+    packed.wire = CameraWire::Mjpeg;
+    CHECK_EQ(int(choose_camera_mode(modes, packed) - modes.data()), 4);
     CHECK_EQ(choose_camera_mode({}, {}) == nullptr, true);
 }
 
@@ -99,6 +102,7 @@ int watch(int argc, char** argv) {
             if (c.name.find(argv[2]) != std::string::npos) config.id = c.id;
     if (argc > 3) std::sscanf(argv[3], "%ux%u@%lf", &config.width, &config.height, &config.fps);
     if (argc > 4) config.controls.exposure = std::atof(argv[4]) / 1000.0;
+    if (argc > 6) config.wire = std::string(argv[6]) == "mjpeg" ? CameraWire::Mjpeg : CameraWire::Uncompressed;
     const int busy_ms = argc > 5 ? std::atoi(argv[5]) : 0;
     std::atomic<double> light{0.0};
     const auto camera = open_camera(config, [&](const CameraFrame& f) {
