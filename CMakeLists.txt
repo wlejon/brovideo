@@ -158,6 +158,21 @@ if(BROVIDEO_WITH_VT)
     )
 endif()
 
+# ---- AVFoundation cameras (macOS) --------------------------------------------------
+if(APPLE)
+    enable_language(OBJCXX)
+    list(APPEND BROVIDEO_SOURCES src/avf/avf_camera.mm)
+    set_source_files_properties(src/avf/avf_camera.mm PROPERTIES
+        COMPILE_OPTIONS "-std=c++20;-fobjc-arc")
+    list(APPEND BROVIDEO_DEFS BROVIDEO_HAVE_CAMERA)
+    list(APPEND BROVIDEO_LIBS
+        "-framework AVFoundation"
+        "-framework Foundation"
+        "-framework CoreMedia"
+        "-framework CoreVideo"
+    )
+endif()
+
 add_library(brovideo STATIC ${BROVIDEO_SOURCES})
 add_library(brovideo::brovideo ALIAS brovideo)
 target_include_directories(brovideo
@@ -259,10 +274,9 @@ if(BROVIDEO_INSTALL)
     set(BROVIDEO_PC_REQUIRES_PRIVATE "")
     set(BROVIDEO_PC_LIBS_PRIVATE "")
     if(APPLE)
+        set(BROVIDEO_PC_LIBS_PRIVATE "-framework AVFoundation -framework Foundation -framework CoreMedia -framework CoreVideo -framework CoreFoundation -lc++")
         if(BROVIDEO_WITH_VT)
-            set(BROVIDEO_PC_LIBS_PRIVATE "-framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework CoreFoundation -lc++")
-        else()
-            set(BROVIDEO_PC_LIBS_PRIVATE "-lc++")
+            string(PREPEND BROVIDEO_PC_LIBS_PRIVATE "-framework VideoToolbox ")
         endif()
     elseif(UNIX)
         if(BROVIDEO_WITH_VAAPI)

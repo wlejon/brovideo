@@ -37,11 +37,11 @@ ctest --test-dir build -C Release --output-on-failure
 ## Dependencies
 - **Linux (`BROVIDEO_WITH_VAAPI=ON`)**: resolves `brodmabuf` (`GITHUB wlejon/brodmabuf`) via `find_package(brodmabuf)` or `cmake/bro_deps.cmake` (existing target, else sibling `../brodmabuf`, else GitHub `main` head; no git submodules or commit pins); system `libva`, `libva-drm`, `libdrm` (plus `libgbm`, `Vulkan` for `brodmabuf`).
 - **Windows**: `mfplat`, `mf`, `mfreadwrite`, `mfuuid`, `strmiids`, `d3d11`, `dxgi`, `ole32`, `oleaut32`.
-- **macOS**: `VideoToolbox`, `CoreMedia`, `CoreVideo`, `CoreFoundation`.
+- **macOS**: `VideoToolbox`, `AVFoundation`, `Foundation`, `CoreMedia`, `CoreVideo`, `CoreFoundation`.
 
 ## Directory Map
 - `include/brovideo/`: C++20 headers (`brovideo.h`, `codec.h`, `frame.h`, `encoder.h`, `decoder.h`, `bitstream.h`, `camera.h`) and pure-C11 `brovideo_c.h`.
-- `src/`: `factory.cpp`, `bitstream.cpp`, `camera.cpp`, `damage.*`, `brovideo_c.cpp`, `raw/`, `vaapi/`, `mf/`, `vt/`.
+- `src/`: `factory.cpp`, `bitstream.cpp`, `camera.cpp`, `damage.*`, `brovideo_c.cpp`, `raw/`, `vaapi/`, `mf/`, `vt/`, `avf/` (macOS cameras; Objective-C++ with ARC).
 - `tests/`: unit, fuzz, C API, and hardware tests plus recorded VA-API fixtures (`tests/fixtures/`).
 - `examples/`: `c_roundtrip/` and `cpp_roundtrip/`.
 - `docs/`: `design.md`, `embedding.md`, `raw.md`.

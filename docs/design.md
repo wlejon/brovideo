@@ -157,6 +157,7 @@ Enabled when `BROVIDEO_WITH_VT=ON` (`src/vt/vt_encoder.cpp`, `src/vt/vt_decoder.
 - **Mode**: `choose_camera_mode` (`src/camera.cpp`) takes the size first (larger before smaller), then the rate, then the wire that costs least to unpack.
 - **Controls**: exposure in seconds, gain and focus over the camera's range, white balance in kelvin. A fixed short exposure keeps a dim room from blurring the pictures and halving their rate.
 - **Media Foundation (`mf_camera.cpp`)**: an asynchronous `IMFSourceReader` with one request outstanding and `MF_LOW_LATENCY`; its converter unpacks MJPEG and YUY2. Exposure is a power of two of a second there (`IAMCameraControl`).
+- **AVFoundation (`avf_camera.mm`)**: an `AVCaptureSession` whose video output discards late pictures and calls on a serial queue of its own; NV12 in the camera's own range where it makes NV12. A format that takes a range of rates is listed at its ends and at the usual rates between. Stamps are on the host clock, which stands still while the machine sleeps and the steady clock does not, so each is carried over by the difference read at that moment. macOS lets a program hand exposure, focus and white balance back to the camera and set none of them, nor gain: `set_controls` returns false for a value. `open_camera` waits for the user's answer when macOS has to ask for the camera, so it belongs off the main thread; an `.app` needs `NSCameraUsageDescription`.
 
 A system with no camera backend builds with `cameras()` empty and says so in `err`.
 
