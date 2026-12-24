@@ -7,6 +7,13 @@ if(@BROVIDEO_WITH_VAAPI@)
     pkg_check_modules(BROVIDEO_VA REQUIRED IMPORTED_TARGET GLOBAL libva libva-drm libdrm)
 endif()
 
+if(@BROVIDEO_WITH_V4L2@)
+    find_dependency(Threads)
+endif()
+if(@BROVIDEO_WITH_SYSTEM_JPEG@)
+    find_dependency(JPEG)
+endif()
+
 include("${CMAKE_CURRENT_LIST_DIR}/brovideoTargets.cmake")
 
 check_required_components(brovideo)

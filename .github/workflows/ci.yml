@@ -34,7 +34,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            ninja-build pkg-config libva-dev libva-drm2 libdrm-dev libgbm-dev libvulkan-dev
+            ninja-build pkg-config libjpeg-dev libva-dev libva-drm2 libdrm-dev libgbm-dev libvulkan-dev
 
       - name: Install Ninja (macOS)
         if: runner.os == 'macOS'

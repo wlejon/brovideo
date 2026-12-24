@@ -116,6 +116,35 @@ else()
     set(BROVIDEO_WITH_VAAPI OFF)
 endif()
 
+# ---- V4L2 cameras (Linux) -----------------------------------------------------------
+# The kernel alone, and libjpeg-turbo for cameras that send JPEGs: the target of
+# broimage (bro's own) when there is one, so a process holds one copy, else the
+# system's. Without it a camera's MJPEG modes are not listed.
+set(BROVIDEO_WITH_V4L2 OFF)
+set(BROVIDEO_WITH_SYSTEM_JPEG OFF)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(BROVIDEO_WITH_V4L2 ON)
+    list(APPEND BROVIDEO_SOURCES src/v4l2/v4l2_camera.cpp src/v4l2/v4l2_unpack.cpp)
+    list(APPEND BROVIDEO_DEFS BROVIDEO_HAVE_CAMERA)
+    find_package(Threads REQUIRED)
+    list(APPEND BROVIDEO_LIBS Threads::Threads)
+    if(TARGET broimage_jpeg_turbo)
+        list(APPEND BROVIDEO_DEFS BROVIDEO_HAVE_JPEG)
+        list(APPEND BROVIDEO_LIBS $<BUILD_INTERFACE:broimage_jpeg_turbo>)
+        message(STATUS "brovideo: V4L2 cameras enabled, MJPEG through broimage's libjpeg-turbo")
+    else()
+        find_package(JPEG QUIET)
+        if(JPEG_FOUND)
+            set(BROVIDEO_WITH_SYSTEM_JPEG ON)
+            list(APPEND BROVIDEO_DEFS BROVIDEO_HAVE_JPEG)
+            list(APPEND BROVIDEO_LIBS JPEG::JPEG)
+            message(STATUS "brovideo: V4L2 cameras enabled, MJPEG through ${JPEG_LIBRARIES}")
+        else()
+            message(STATUS "brovideo: V4L2 cameras enabled, without MJPEG (no libjpeg found)")
+        endif()
+    endif()
+endif()
+
 # ---- Media Foundation (Windows) ----------------------------------------------------
 # Everything it needs is in the Windows SDK; which codecs actually encode and
 # decode is probed at run time (src/mf/mf_probe.cpp).
@@ -283,6 +312,9 @@ if(BROVIDEO_INSTALL)
             set(BROVIDEO_PC_REQUIRES_PRIVATE "libva libva-drm libdrm")
         endif()
         set(BROVIDEO_PC_LIBS_PRIVATE "-lstdc++")
+        if(BROVIDEO_WITH_SYSTEM_JPEG)
+            string(PREPEND BROVIDEO_PC_LIBS_PRIVATE "-ljpeg ")
+        endif()
     endif()
 
     configure_file(

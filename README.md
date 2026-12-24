@@ -42,7 +42,7 @@ dec->decode(pkt.data, pkt.pts_ns, pic, &err);           // pic.ready: NV12 in pi
 
 ```bash
 # Linux / macOS (Ninja)
-# Linux needs libva, libva-drm, libdrm; brodmabuf is fetched automatically.
+# Linux needs libva, libva-drm, libdrm, and libjpeg-turbo for MJPEG cameras; brodmabuf is fetched automatically.
 cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 4
 ctest --test-dir build --output-on-failure
