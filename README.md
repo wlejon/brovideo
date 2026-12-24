@@ -16,7 +16,7 @@ Part of the [bro ecosystem](https://github.com/wlejon/bro/blob/main/docs/ecosyst
 | Media Foundation decoder (Windows): H.264, HEVC, AV1; D3D11 or software | Done (tested on RTX 4090) |
 | VideoToolbox encoder & decoder (macOS): H.264, HEVC; hardware or software (`BROVIDEO_WITH_VT`) | Done |
 | Cameras (Windows, Media Foundation): modes, controls, NV12 frames stamped with when they were taken | Done (tested on a virtual camera only) |
-| Cameras (macOS, AVFoundation): modes, NV12 frames stamped with when they were taken; macOS lets no program set exposure, gain, focus or white balance by value | Done (modes read from a real camera; pictures not yet tested) |
+| Cameras (macOS, AVFoundation): modes, NV12 frames stamped with when they were taken; macOS lets no program set exposure, gain, focus or white balance by value | Done (tested on a MacBook's own camera) |
 | Cameras (Linux, V4L2): modes, controls, NV12 frames stamped with when they were taken; MJPEG through libjpeg-turbo | Done (tested on the kernel's virtual camera, vivid, and, for MJPEG and exposure, a simulated one; no real camera yet) |
 | Vulkan Video | Not implemented (`Backend::VulkanVideo` reserved) |
 

@@ -1,5 +1,6 @@
-// Cameras through AVFoundation: a capture session whose one output drops what
-// it cannot hand over at once and calls on a queue of its own.
+// Cameras through AVFoundation. A capture session's output keeps the picture
+// that came first while its call is busy and drops the newer ones, so its call
+// only takes them in; a queue of the camera's own hands over the newest.
 //
 // Built with ARC.
 
@@ -205,9 +206,11 @@ public:
             for (id notice in notices_) [NSNotificationCenter.defaultCenter removeObserver:notice];
             [output_ setSampleBufferDelegate:nil queue:nil];
             [session_ stopRunning];
-            // The call that is running, and any already on its way.
+            // What is running, and what is already on its way.
             if (queue_) dispatch_sync(queue_, ^{});
             delegate_.camera = nullptr;
+            keep(nullptr);
+            if (hand_queue_) dispatch_sync(hand_queue_, ^{});
         }
     }
 
@@ -236,8 +239,10 @@ public:
             (__bridge NSString*)kCVPixelBufferPixelFormatTypeKey :
                 @(is_nv12(made) ? made : FourCharCode(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange))
         };
-        queue_ = dispatch_queue_create(
-            "brovideo.camera", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+        const dispatch_queue_attr_t prompt =
+            dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0);
+        queue_ = dispatch_queue_create("brovideo.camera.in", prompt);
+        hand_queue_ = dispatch_queue_create("brovideo.camera", prompt);
         delegate_ = [[BrovideoCameraDelegate alloc] init];
         delegate_.camera = this;
         [output_ setSampleBufferDelegate:delegate_ queue:queue_];
@@ -325,8 +330,37 @@ public:
         }
     }
 
-    // From the output, on the camera's queue.
+    // From the output, on its queue.
     void on_sample(CMSampleBufferRef sample) {
+        // One that was still waiting gives way, and its turn is this one's.
+        if (!keep(sample)) dispatch_async(hand_queue_, ^{ hand_over(); });
+    }
+
+private:
+    // Makes `sample` the newest; true if there was one not handed over yet.
+    bool keep(CMSampleBufferRef sample) {
+        if (sample) CFRetain(sample);
+        CMSampleBufferRef old = nullptr;
+        {
+            std::lock_guard<std::mutex> lk(newest_m_);
+            old = std::exchange(newest_, sample);
+        }
+        if (old) CFRelease(old);
+        return old != nullptr;
+    }
+
+    void hand_over() {
+        CMSampleBufferRef sample = nullptr;
+        {
+            std::lock_guard<std::mutex> lk(newest_m_);
+            sample = std::exchange(newest_, nullptr);
+        }
+        if (!sample) return;
+        deliver(sample);
+        CFRelease(sample);
+    }
+
+    void deliver(CMSampleBufferRef sample) {
         const CVImageBufferRef picture = CMSampleBufferGetImageBuffer(sample);
         if (!picture || !is_nv12(CVPixelBufferGetPixelFormatType(picture)) ||
             CVPixelBufferLockBaseAddress(picture, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess)
@@ -363,7 +397,6 @@ public:
         CVPixelBufferUnlockBaseAddress(picture, kCVPixelBufferLock_ReadOnly);
     }
 
-private:
     bool set_mode(const Native& n, std::string* err) {
         // (It throws at what it will not take.)
         @try {
@@ -435,7 +468,10 @@ private:
     AVCaptureSession* session_ = nil;
     AVCaptureVideoDataOutput* output_ = nil;
     BrovideoCameraDelegate* delegate_ = nil;
-    dispatch_queue_t queue_ = nil;
+    dispatch_queue_t queue_ = nil;       // pictures come in on it
+    dispatch_queue_t hand_queue_ = nil;  // and go out on it
+    std::mutex newest_m_;
+    CMSampleBufferRef newest_ = nullptr;  // not handed over yet
     NSMutableArray* notices_ = [NSMutableArray array];
     const std::shared_ptr<Trouble> trouble_ = std::make_shared<Trouble>();
     std::vector<uint8_t> uv_;
