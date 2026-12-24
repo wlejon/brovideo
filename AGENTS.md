@@ -18,7 +18,7 @@ cmake -B build
 cmake --build build --config Release --parallel 4
 ctest --test-dir build -C Release --output-on-failure
 ```
-- **Portable tests** (run everywhere): `test_raw`, `test_bitstream_fuzz`, `test_camera`, `test_c_api`, plus compile-checked `brovideo_c_headers_check`.
+- **Portable tests** (run everywhere): `test_raw`, `test_bitstream_fuzz`, `test_camera`, `test_c_api`, plus compile-checked `brovideo_c_headers_check`. Linux with a system libjpeg: `test_v4l2_unpack`.
 - **Hardware tests** (exit `77` / skipped when hardware codecs or `ffmpeg` oracle are absent): `test_vaapi`, `test_vaapi_decode`, `test_mf`, `test_mf_encode`, `test_text_quality`.
 - **Runtime env vars**: `BROVIDEO_HARDWARE=0`, `BROVIDEO_VAAPI_DEVICE=/dev/dri/renderD*`, `BROVIDEO_VAAPI_DEBUG=1`, `BROVIDEO_TEST_CODEC`.
 
@@ -41,7 +41,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 ## Directory Map
 - `include/brovideo/`: C++20 headers (`brovideo.h`, `codec.h`, `frame.h`, `encoder.h`, `decoder.h`, `bitstream.h`, `camera.h`) and pure-C11 `brovideo_c.h`.
-- `src/`: `factory.cpp`, `bitstream.cpp`, `camera.cpp`, `damage.*`, `brovideo_c.cpp`, `raw/`, `vaapi/`, `mf/`, `vt/`, `avf/` (macOS cameras; Objective-C++ with ARC).
+- `src/`: `factory.cpp`, `bitstream.cpp`, `camera.cpp`, `damage.*`, `brovideo_c.cpp`, `raw/`, `vaapi/`, `mf/`, `vt/`, `avf/` (macOS cameras; Objective-C++ with ARC), `v4l2/` (Linux cameras).
 - `tests/`: unit, fuzz, C API, and hardware tests plus recorded VA-API fixtures (`tests/fixtures/`).
 - `examples/`: `c_roundtrip/` and `cpp_roundtrip/`.
 - `docs/`: `design.md`, `embedding.md`, `raw.md`.
