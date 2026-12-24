@@ -163,7 +163,7 @@ Enabled when `BROVIDEO_WITH_VT=ON` (`src/vt/vt_encoder.cpp`, `src/vt/vt_decoder.
 
 A system with no camera backend builds with `cameras()` empty and says so in `err`.
 
-`test_camera --list` prints the cameras and their modes; `test_camera --watch NAME 1920x1080@60 8` runs one for five seconds at an 8 ms exposure, or as slow as a fifth argument in ms and prints its rate, gaps and delay.
+`test_camera --list` prints the cameras and their modes; `test_camera --watch NAME 1920x1080@60 8` runs one for five seconds at an 8 ms exposure (a fifth argument: ms to hold each picture) and prints its rate, gaps and delay.
 
 ## Test Suite
 
