@@ -17,6 +17,7 @@ function(brovideo_test name)
 endfunction()
 
 brovideo_test(test_raw TIMEOUT 120)
+brovideo_test(test_camera TIMEOUT 60)
 brovideo_test(test_bitstream_fuzz TIMEOUT 180)
 target_include_directories(test_bitstream_fuzz PRIVATE ${PROJECT_SOURCE_DIR}/src)
 if(BROVIDEO_WITH_VAAPI)

@@ -13,6 +13,7 @@ include/brovideo/
   encoder.h     ColorSpace, EncoderConfig, EncoderInfo, Encoder, create_encoder
   decoder.h     Hardware, DecoderConfig, Decoder, create_decoder
   bitstream.h   is_keyframe(codec, packet)
+  camera.h      cameras, their modes and controls, frames as they arrive
   brovideo.h    C++20 umbrella header
   brovideo_c.h  pure-C11 ABI header
 src/
@@ -147,10 +148,25 @@ Implement `detail::BackendOps` (`src/backend.h`): `probe(codec, direction)`, `cr
 
 Enabled when `BROVIDEO_WITH_VT=ON` (`src/vt/vt_encoder.cpp`, `src/vt/vt_decoder.cpp`). Uses `VideoToolbox`, `CoreMedia`, and `CoreVideo` for hardware or software H.264 and HEVC low-latency encoding (including `encode_repeat()`) and decoding with Annex B framing and in-band parameter sets.
 
+## Cameras
+
+`camera.h` is separate from the codecs: `cameras()`, `camera_modes(id)` and `open_camera(config, on_frame)`. It is made for tracking a face with as little delay as the camera allows.
+
+- **Frames** come as NV12 on the camera's own thread, valid during the call. The next is asked for when the call returns, so a slow caller misses pictures and never sees an old one. `camera_to_rgba` converts any rectangle, so a crop costs only its own pixels.
+- **Time**: `taken_ns` is the camera driver's stamp and `arrived_ns` when the unpacked picture was here, both on `std::chrono::steady_clock`. A stamp in the future or over a second old is not believed and `arrived_ns` stands in for it.
+- **Mode**: `choose_camera_mode` (`src/camera.cpp`) takes the size first (larger before smaller), then the rate, then the wire that costs least to unpack.
+- **Controls**: exposure in seconds, gain and focus over the camera's range, white balance in kelvin. A fixed short exposure keeps a dim room from blurring the pictures and halving their rate.
+- **Media Foundation (`mf_camera.cpp`)**: an asynchronous `IMFSourceReader` with one request outstanding and `MF_LOW_LATENCY`; its converter unpacks MJPEG and YUY2. Exposure is a power of two of a second there (`IAMCameraControl`).
+
+A system with no camera backend builds with `cameras()` empty and says so in `err`.
+
+`test_camera --list` prints the cameras and their modes; `test_camera --watch NAME 1920x1080@60 8` runs one for five seconds at an 8 ms exposure and prints its rate, gaps and delay.
+
 ## Test Suite
 
 | Test | Platforms | Coverage |
 |---|---|---|
+| `test_camera` | All | Mode choice, NV12 to RGBA in both ranges and matrices, crops from odd pixels; opens no camera |
 | `test_raw` | All | Raw round-trip (odd sizes, padded strides, BGRA, single-run unchanged frames), hostile packets, `Encoder` contract (`release` once, keyframes, reconfigure), factory/probe, `is_keyframe` |
 | `test_bitstream_fuzz` | All | Adversarial/fuzz testing of `is_keyframe`, Raw codec bounds, and (on VA-API builds) H.264/HEVC/AV1 VLD parsers via a mock `DecodeSession` without GPU |
 | `test_c_api` & `brovideo_c_headers_check` | All | Strict C11 header check (`-std=c11 -Wall -Wextra -Werror`) and C11 API round-trip (probe, Raw encode/decode, errors, teardown) |

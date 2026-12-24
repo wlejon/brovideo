@@ -15,6 +15,7 @@ Part of the [bro ecosystem](https://github.com/wlejon/bro/blob/main/docs/ecosyst
 | Media Foundation encoder (Windows): H.264, HEVC, AV1; hardware MFT (D3D11), HDR10 P010 BT.2020 PQ (HEVC/AV1) | Done (tested on RTX 4090) |
 | Media Foundation decoder (Windows): H.264, HEVC, AV1; D3D11 or software | Done (tested on RTX 4090) |
 | VideoToolbox encoder & decoder (macOS): H.264, HEVC; hardware or software (`BROVIDEO_WITH_VT`) | Done |
+| Cameras (Windows, Media Foundation): modes, controls, NV12 frames stamped with when they were taken | Done (tested on a virtual camera only) |
 | Vulkan Video | Not implemented (`Backend::VulkanVideo` reserved) |
 
 ## Quick Start

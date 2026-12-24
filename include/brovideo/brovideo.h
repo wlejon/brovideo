@@ -4,6 +4,7 @@
 // codec everywhere. docs/design.md describes the parts.
 
 #include "brovideo/bitstream.h"
+#include "brovideo/camera.h"
 #include "brovideo/codec.h"
 #include "brovideo/decoder.h"
 #include "brovideo/encoder.h"

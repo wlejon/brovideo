@@ -1,7 +1,7 @@
 # brovideo: Agent Guide
 
 ## Role & API Surface
-- **Role**: Native-OS hardware video encode/decode library in C++20 with a pure-C11 ABI (`<brovideo/brovideo_c.h>`): Linux VA-API (H.264/HEVC/AV1), Windows Media Foundation (H.264/HEVC/AV1 + HDR10 P010), macOS VideoToolbox (H.264/HEVC), and portable Raw codec everywhere. Zero ffmpeg/GPL dependencies.
+- **Role**: Native-OS camera capture and hardware video encode/decode library in C++20 with a pure-C11 ABI (`<brovideo/brovideo_c.h>`): Linux VA-API (H.264/HEVC/AV1), Windows Media Foundation (H.264/HEVC/AV1 + HDR10 P010), macOS VideoToolbox (H.264/HEVC), and portable Raw codec everywhere. Zero ffmpeg/GPL dependencies.
 - **Namespace**: `brovideo` (C++20 umbrella `<brovideo/brovideo.h>`, C11 `<brovideo/brovideo_c.h>`).
 - **JS API status**: C++/C11-only (no `<name>_api` target or Bronze bindings).
 - **Consumers**: `broremote` and `bro` (`VideoEncoder` for AV1).
@@ -18,7 +18,7 @@ cmake -B build
 cmake --build build --config Release --parallel 4
 ctest --test-dir build -C Release --output-on-failure
 ```
-- **Portable tests** (run everywhere): `test_raw`, `test_bitstream_fuzz`, `test_c_api`, plus compile-checked `brovideo_c_headers_check`.
+- **Portable tests** (run everywhere): `test_raw`, `test_bitstream_fuzz`, `test_camera`, `test_c_api`, plus compile-checked `brovideo_c_headers_check`.
 - **Hardware tests** (exit `77` / skipped when hardware codecs or `ffmpeg` oracle are absent): `test_vaapi`, `test_vaapi_decode`, `test_mf`, `test_mf_encode`, `test_text_quality`.
 - **Runtime env vars**: `BROVIDEO_HARDWARE=0`, `BROVIDEO_VAAPI_DEVICE=/dev/dri/renderD*`, `BROVIDEO_VAAPI_DEBUG=1`, `BROVIDEO_TEST_CODEC`.
 
@@ -36,12 +36,12 @@ ctest --test-dir build -C Release --output-on-failure
 
 ## Dependencies
 - **Linux (`BROVIDEO_WITH_VAAPI=ON`)**: resolves `brodmabuf` (`GITHUB wlejon/brodmabuf`) via `find_package(brodmabuf)` or `cmake/bro_deps.cmake` (existing target, else sibling `../brodmabuf`, else GitHub `main` head; no git submodules or commit pins); system `libva`, `libva-drm`, `libdrm` (plus `libgbm`, `Vulkan` for `brodmabuf`).
-- **Windows**: `mfplat`, `mfuuid`, `d3d11`, `dxgi`, `ole32`, `oleaut32`.
+- **Windows**: `mfplat`, `mf`, `mfreadwrite`, `mfuuid`, `strmiids`, `d3d11`, `dxgi`, `ole32`, `oleaut32`.
 - **macOS**: `VideoToolbox`, `CoreMedia`, `CoreVideo`, `CoreFoundation`.
 
 ## Directory Map
-- `include/brovideo/`: C++20 headers (`brovideo.h`, `codec.h`, `frame.h`, `encoder.h`, `decoder.h`, `bitstream.h`) and pure-C11 `brovideo_c.h`.
-- `src/`: `factory.cpp`, `bitstream.cpp`, `damage.*`, `brovideo_c.cpp`, `raw/`, `vaapi/`, `mf/`, `vt/`.
+- `include/brovideo/`: C++20 headers (`brovideo.h`, `codec.h`, `frame.h`, `encoder.h`, `decoder.h`, `bitstream.h`, `camera.h`) and pure-C11 `brovideo_c.h`.
+- `src/`: `factory.cpp`, `bitstream.cpp`, `camera.cpp`, `damage.*`, `brovideo_c.cpp`, `raw/`, `vaapi/`, `mf/`, `vt/`.
 - `tests/`: unit, fuzz, C API, and hardware tests plus recorded VA-API fixtures (`tests/fixtures/`).
 - `examples/`: `c_roundtrip/` and `cpp_roundtrip/`.
 - `docs/`: `design.md`, `embedding.md`, `raw.md`.

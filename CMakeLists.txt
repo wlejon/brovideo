@@ -49,6 +49,7 @@ set(BROVIDEO_SOURCES
     src/factory.cpp
     src/bitstream.cpp
     src/damage.cpp
+    src/camera.cpp
     src/brovideo_c.cpp
     src/raw/raw_codec.cpp
 )
@@ -130,9 +131,10 @@ if(BROVIDEO_WITH_MF)
         src/mf/mf_encoder.cpp
         src/mf/mf_decoder.cpp
         src/mf/mf_probe.cpp
+        src/mf/mf_camera.cpp
     )
-    list(APPEND BROVIDEO_DEFS BROVIDEO_HAVE_MF WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
-    list(APPEND BROVIDEO_LIBS mfplat mfuuid d3d11 dxgi ole32 oleaut32)
+    list(APPEND BROVIDEO_DEFS BROVIDEO_HAVE_MF BROVIDEO_HAVE_CAMERA WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+    list(APPEND BROVIDEO_LIBS mfplat mf mfreadwrite mfuuid strmiids d3d11 dxgi ole32 oleaut32)
 endif()
 
 # ---- VideoToolbox (macOS) ----------------------------------------------------------
