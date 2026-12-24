@@ -153,17 +153,17 @@ Enabled when `BROVIDEO_WITH_VT=ON` (`src/vt/vt_encoder.cpp`, `src/vt/vt_decoder.
 
 `camera.h` is separate from the codecs: `cameras()`, `camera_modes(id)` and `open_camera(config, on_frame)`. It is made for tracking a face with as little delay as the camera allows.
 
-- **Frames** come as NV12 on the camera's own thread, valid during the call. The next is asked for when the call returns, so a slow caller misses pictures and never sees an old one. `camera_to_rgba` converts any rectangle, so a crop costs only its own pixels.
+- **Frames** come as NV12 on the camera's own thread, valid during the call. Each call gets the newest there is, so a slow caller misses pictures and never sees an old one. `camera_to_rgba` converts any rectangle, so a crop costs only its own pixels.
 - **Time**: `taken_ns` is the camera driver's stamp and `arrived_ns` when the unpacked picture was here, both on `std::chrono::steady_clock`. A stamp in the future or over a second old is not believed and `arrived_ns` stands in for it.
 - **Mode**: `choose_camera_mode` (`src/camera.cpp`) takes the size first (larger before smaller), then the rate, then the wire that costs least to unpack.
 - **Controls**: exposure in seconds, gain and focus over the camera's range, white balance in kelvin. A fixed short exposure keeps a dim room from blurring the pictures and halving their rate.
-- **Media Foundation (`mf_camera.cpp`)**: an asynchronous `IMFSourceReader` with one request outstanding and `MF_LOW_LATENCY`; its converter unpacks MJPEG and YUY2. Exposure is a power of two of a second there (`IAMCameraControl`).
+- **Media Foundation (`mf_camera.cpp`)**: an asynchronous `IMFSourceReader` with `MF_LOW_LATENCY`, always asked for the next picture, since it queues what is not; a second thread hands over the newest. On a 32 fps virtual camera, a caller that takes 60 ms gets pictures 16 ms old. The reader's converter unpacks MJPEG and YUY2. Exposure is a power of two of a second there (`IAMCameraControl`).
 - **AVFoundation (`avf_camera.mm`)**: an `AVCaptureSession` whose video output discards late pictures and calls on a serial queue of its own; NV12 in the camera's own range where it makes NV12. A format that takes a range of rates is listed at its ends and at the usual rates between. Stamps are on the host clock, which stands still while the machine sleeps and the steady clock does not, so each is carried over by the difference read at that moment. macOS lets a program hand exposure, focus and white balance back to the camera and set none of them, nor gain: `set_controls` returns false for a value. `open_camera` waits for the user's answer when macOS has to ask for the camera, so it belongs off the main thread; an `.app` needs `NSCameraUsageDescription`.
 - **V4L2 (`v4l2/v4l2_camera.cpp`, Linux)**: four mapped buffers and a thread that waits in `poll`. It takes the newest filled buffer and gives older ones straight back. When a slow caller let every buffer fill, all are given back and the next picture is waited for: the camera had been dropping pictures, so the newest of those would be old. NV12 goes through as it is, YUYV, UYVY and MJPEG are unpacked (`v4l2_unpack.cpp`); a node's other formats are not listed. MJPEG is libjpeg-turbo's: bro's (`broimage_jpeg_turbo`) or the system's, and without one those modes are not listed. A stamp counts only if the driver says it is monotonic. `id` is the `/dev/v4l/by-id` link, else `by-path`, else the node. Multi-planar nodes (phones, some boards) are not read.
 
 A system with no camera backend builds with `cameras()` empty and says so in `err`.
 
-`test_camera --list` prints the cameras and their modes; `test_camera --watch NAME 1920x1080@60 8` runs one for five seconds at an 8 ms exposure and prints its rate, gaps and delay.
+`test_camera --list` prints the cameras and their modes; `test_camera --watch NAME 1920x1080@60 8` runs one for five seconds at an 8 ms exposure, or as slow as a fifth argument in ms and prints its rate, gaps and delay.
 
 ## Test Suite
 

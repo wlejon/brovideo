@@ -3,8 +3,9 @@
 //
 //   test_camera                     the checks; opens no camera
 //   test_camera --list              the cameras here and their modes
-//   test_camera --watch [NAME] [WxH@FPS] [EXPOSURE_MS]
-//                                   five seconds of one: rate, gaps, delay
+//   test_camera --watch [NAME] [WxH@FPS] [EXPOSURE_MS] [BUSY_MS]
+//                                   five seconds of one: rate, gaps, delay,
+//                                   each picture held for BUSY_MS
 
 #include "brovideo/camera.h"
 #include "check.h"
@@ -98,11 +99,13 @@ int watch(int argc, char** argv) {
             if (c.name.find(argv[2]) != std::string::npos) config.id = c.id;
     if (argc > 3) std::sscanf(argv[3], "%ux%u@%lf", &config.width, &config.height, &config.fps);
     if (argc > 4) config.controls.exposure = std::atof(argv[4]) / 1000.0;
+    const int busy_ms = argc > 5 ? std::atoi(argv[5]) : 0;
     std::atomic<double> light{0.0};
     const auto camera = open_camera(config, [&](const CameraFrame& f) {
         double sum = 0.0;
         for (uint32_t x = 0; x < f.width; ++x) sum += f.y[size_t(f.height / 2) * f.stride + x];
         light = sum / f.width;
+        if (busy_ms > 0) std::this_thread::sleep_for(std::chrono::milliseconds(busy_ms));
     }, &err);
     if (!camera) {
         std::printf("%s\n", err.c_str());

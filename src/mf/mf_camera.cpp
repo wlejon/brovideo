@@ -1,6 +1,7 @@
-// Cameras through Media Foundation: a source reader that calls back with one
-// picture at a time, asked for the next only when that one is done with, so
-// nothing queues between the camera and its user.
+// Cameras through Media Foundation. A source reader queues what is not asked
+// for, so it is asked for the next picture the moment one comes; a thread of
+// the camera's own hands over the newest and lets go of those it was too busy
+// for.
 
 #include "brovideo/camera.h"
 #include "mf_util.h"
@@ -12,7 +13,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <mutex>
+#include <thread>
 #include <utility>
 
 namespace brovideo {
@@ -168,6 +171,13 @@ public:
 
     ~MfCamera() override {
         if (callback_) callback_->close();
+        {
+            std::lock_guard<std::mutex> lk(newest_m_);
+            closing_ = true;
+        }
+        newest_cv_.notify_one();
+        if (thread_.joinable()) thread_.join();
+        newest_.Reset();
         reader_.Reset();
         if (source_) source_->Shutdown();
     }
@@ -212,6 +222,7 @@ public:
 
         // (A setting it does not have is no reason not to open.)
         set_controls(config.controls, nullptr);
+        thread_ = std::thread([this] { hand_over(); });
         hr = reader_->ReadSample(kVideo, 0, nullptr, nullptr, nullptr, nullptr);
         if (FAILED(hr)) return fail(err, "starting the camera", hr);
         return true;
@@ -268,17 +279,49 @@ public:
         if (SUCCEEDED(hr) && (flags & (MF_SOURCE_READERF_ERROR | MF_SOURCE_READERF_ENDOFSTREAM)))
             hr = MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED;
         if (SUCCEEDED(hr) && (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED)) hr = read_format();
-        if (SUCCEEDED(hr) && sample) hr = deliver(sample);
-        if (SUCCEEDED(hr)) hr = reader_->ReadSample(kVideo, 0, nullptr, nullptr, nullptr, nullptr);
-        if (FAILED(hr)) {
-            std::lock_guard<std::mutex> lk(m_);
-            trouble_ = hr == MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED ? "the camera is gone"
-                       : hr == MF_E_VIDEO_RECORDING_DEVICE_PREEMPTED ? "another program took the camera"
-                                                                     : hr_text("the camera stopped", hr);
+        if (SUCCEEDED(hr) && sample) {
+            {
+                std::lock_guard<std::mutex> lk(newest_m_);
+                newest_ = sample;
+                newest_layout_ = layout_;
+            }
+            newest_cv_.notify_one();
         }
+        if (SUCCEEDED(hr)) hr = reader_->ReadSample(kVideo, 0, nullptr, nullptr, nullptr, nullptr);
+        if (FAILED(hr)) stopped(hr);
     }
 
 private:
+    // A picture's shape, which can change while the camera runs.
+    struct Layout {
+        CameraFrame frame;  // what every picture shares
+        UINT32 coded_width = 0, coded_height = 0, stride = 0;
+    };
+
+    void stopped(HRESULT hr) {
+        std::lock_guard<std::mutex> lk(m_);
+        trouble_ = hr == MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED ? "the camera is gone"
+                       : hr == MF_E_VIDEO_RECORDING_DEVICE_PREEMPTED ? "another program took the camera"
+                                                                     : hr_text("the camera stopped", hr);
+    }
+
+    void hand_over() {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        for (;;) {
+            ComPtr<IMFSample> sample;
+            Layout layout;
+            {
+                std::unique_lock<std::mutex> lk(newest_m_);
+                newest_cv_.wait(lk, [this] { return closing_ || newest_; });
+                if (closing_) break;
+                sample.Swap(newest_);
+                layout = newest_layout_;
+            }
+            if (const HRESULT hr = deliver(sample.Get(), layout); FAILED(hr)) stopped(hr);
+        }
+        CoUninitialize();
+    }
+
     struct Range {
         long least = 0, most = 0, step = 1;
         [[nodiscard]] long at(double t) const {
@@ -301,18 +344,18 @@ private:
     HRESULT read_format() {
         ComPtr<IMFMediaType> t;
         HRESULT hr = reader_->GetCurrentMediaType(kVideo, &t);
-        if (SUCCEEDED(hr)) hr = MFGetAttributeSize(t.Get(), MF_MT_FRAME_SIZE, &coded_width_, &coded_height_);
+        if (SUCCEEDED(hr)) hr = MFGetAttributeSize(t.Get(), MF_MT_FRAME_SIZE, &layout_.coded_width, &layout_.coded_height);
         if (FAILED(hr)) return hr;
         // A decoder's picture may be padded (1088 rows for 1080).
-        format_.width = std::min(coded_width_, mode_.width);
-        format_.height = std::min(coded_height_, mode_.height);
-        format_.full_range = MFGetAttributeUINT32(t.Get(), MF_MT_VIDEO_NOMINAL_RANGE, 0) == MFNominalRange_0_255;
-        format_.bt709 = MFGetAttributeUINT32(t.Get(), MF_MT_YUV_MATRIX, 0) == MFVideoTransferMatrix_BT709;
-        stride_ = MFGetAttributeUINT32(t.Get(), MF_MT_DEFAULT_STRIDE, coded_width_);
+        layout_.frame.width = std::min(layout_.coded_width, mode_.width);
+        layout_.frame.height = std::min(layout_.coded_height, mode_.height);
+        layout_.frame.full_range = MFGetAttributeUINT32(t.Get(), MF_MT_VIDEO_NOMINAL_RANGE, 0) == MFNominalRange_0_255;
+        layout_.frame.bt709 = MFGetAttributeUINT32(t.Get(), MF_MT_YUV_MATRIX, 0) == MFVideoTransferMatrix_BT709;
+        layout_.stride = MFGetAttributeUINT32(t.Get(), MF_MT_DEFAULT_STRIDE, layout_.coded_width);
         return S_OK;
     }
 
-    HRESULT deliver(IMFSample* sample) {
+    HRESULT deliver(IMFSample* sample, const Layout& layout) {
         ComPtr<IMFMediaBuffer> buffer;
         HRESULT hr = sample->ConvertToContiguousBuffer(&buffer);
         if (FAILED(hr)) return hr;
@@ -323,19 +366,19 @@ private:
         if (SUCCEEDED(buffer.As(&flat))) {
             hr = flat->Lock2D(&data, &pitch);
         } else {
-            pitch = LONG(stride_);
+            pitch = LONG(layout.stride);
             hr = buffer->Lock(&data, nullptr, &length);
-            if (SUCCEEDED(hr) && length < size_t(stride_) * coded_height_ * 3 / 2) {
+            if (SUCCEEDED(hr) && length < size_t(layout.stride) * layout.coded_height * 3 / 2) {
                 buffer->Unlock();
                 return S_OK;  // half a picture: a camera starting up sends such
             }
         }
         if (FAILED(hr)) return hr;
 
-        CameraFrame f = format_;
+        CameraFrame f = layout.frame;
         f.y = data;
         f.stride = uint32_t(pitch);
-        f.uv = data + size_t(pitch) * coded_height_;
+        f.uv = data + size_t(pitch) * layout.coded_height;
         f.arrived_ns = steady_ns();
         // The driver's stamp is on the performance counter, in 100 ns; the
         // steady clock is that counter in ns.
@@ -374,8 +417,13 @@ private:
     ComPtr<ReaderCallback> callback_;
     ComPtr<IMFMediaSource> source_;
     ComPtr<IMFSourceReader> reader_;
-    CameraFrame format_;  // what every picture shares
-    UINT32 coded_width_ = 0, coded_height_ = 0, stride_ = 0;
+    Layout layout_;  // the reader's thread's
+    std::mutex newest_m_;
+    std::condition_variable newest_cv_;
+    ComPtr<IMFSample> newest_;  // not handed over yet
+    Layout newest_layout_;
+    bool closing_ = false;
+    std::thread thread_;
     int64_t last_ns_ = 0, since_ns_ = 0;
     uint64_t since_index_ = 0;
     mutable std::mutex m_;
