@@ -236,6 +236,7 @@ public:
         }
         int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
         if (fd_.get() >= 0) control(fd_.get(), VIDIOC_STREAMOFF, &type);
+        put_back();
         for (const Buffer& b : buffers_) ::munmap(b.data, b.size);
     }
 
@@ -322,7 +323,34 @@ private:
         const double v = std::clamp(value, double(q.minimum), double(q.maximum));
         v4l2_control c{id, int32_t(q.minimum + std::floor((v - q.minimum) / step + 0.5) * step)};
         if (c.value > q.maximum) c.value -= int32_t(step);
-        return control(fd_.get(), VIDIOC_S_CTRL, &c) == 0;
+        return change(c);
+    }
+
+    // Every change goes through here, and the first of each is remembered.
+    bool change(v4l2_control c) {
+        v4l2_control was{c.id, 0};
+        const bool known = control(fd_.get(), VIDIOC_G_CTRL, &was) == 0;
+        if (control(fd_.get(), VIDIOC_S_CTRL, &c) < 0) return false;
+        const auto same = [&](const v4l2_control& b) { return b.id == c.id; };
+        if (known && std::none_of(before_.begin(), before_.end(), same)) before_.push_back(was);
+        return true;
+    }
+
+    // A camera keeps its settings for the next program. It takes no value while
+    // the setting is automatic: so all by hand, the values, then who had them.
+    void put_back() {
+        const auto automatic = [](uint32_t id) {
+            return id == V4L2_CID_EXPOSURE_AUTO || id == V4L2_CID_AUTOGAIN || id == V4L2_CID_FOCUS_AUTO ||
+                   id == V4L2_CID_AUTO_WHITE_BALANCE;
+        };
+        const std::vector<v4l2_control> before = before_;
+        for (const v4l2_control& b : before) {
+            if (b.id == V4L2_CID_EXPOSURE_AUTO) set_exposure_mode(V4L2_EXPOSURE_MANUAL, V4L2_EXPOSURE_SHUTTER_PRIORITY);
+            else if (automatic(b.id)) set(b.id, 0);
+        }
+        for (const bool modes : {false, true})
+            for (v4l2_control b : before)
+                if (automatic(b.id) == modes) control(fd_.get(), VIDIOC_S_CTRL, &b);
     }
 
     bool set_at(uint32_t id, double t) {
@@ -337,7 +365,7 @@ private:
             item.id = V4L2_CID_EXPOSURE_AUTO;
             item.index = uint32_t(v);
             v4l2_control c{V4L2_CID_EXPOSURE_AUTO, v};
-            if (control(fd_.get(), VIDIOC_QUERYMENU, &item) == 0 && control(fd_.get(), VIDIOC_S_CTRL, &c) == 0) return true;
+            if (control(fd_.get(), VIDIOC_QUERYMENU, &item) == 0 && change(c)) return true;
         }
         return false;
     }
@@ -549,6 +577,7 @@ private:
     CameraInfo info_;
     CameraMode mode_;
     Fd fd_, stop_;
+    std::vector<v4l2_control> before_;  // what settings were before they were changed
     v4l2_pix_format pix_{};
     CameraFrame format_;  // what every picture shares
     std::vector<Buffer> buffers_;
