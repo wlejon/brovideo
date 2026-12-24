@@ -165,6 +165,7 @@ std::vector<CameraMode> modes_of(const std::vector<Native>& natives) {
 struct Found {
     CameraInfo info;
     Fd fd;
+    bool made_up = false;
 };
 
 // udev's links to a node: by-id follows the camera to any port (two alike
@@ -179,6 +180,15 @@ std::string lasting_name(const fs::path& node) {
         if (!links.empty()) return *std::min_element(links.begin(), links.end());
     }
     return node;
+}
+
+// A camera that is a program's (v4l2loopback) hangs off no bus; the kernel's test
+// camera claims the platform's.
+bool is_made_up(const fs::path& node, const v4l2_capability& cap) {
+    std::error_code ec;
+    const std::string device = fs::canonical("/sys/class/video4linux" / node.filename(), ec);
+    return device.starts_with("/sys/devices/virtual/") ||
+           !std::strncmp(reinterpret_cast<const char*>(cap.driver), "vivid", sizeof cap.driver);
 }
 
 std::vector<Found> find_cameras(std::string* err) {
@@ -208,8 +218,10 @@ std::vector<Found> find_cameras(std::string* err) {
         f.info.name.assign(reinterpret_cast<const char*>(cap.card),
                            strnlen(reinterpret_cast<const char*>(cap.card), sizeof cap.card));
         f.info.id = lasting_name(path);
+        f.made_up = is_made_up(path, cap);
         out.push_back(std::move(f));
     }
+    std::stable_partition(out.begin(), out.end(), [](const Found& f) { return !f.made_up; });
     return out;
 }
 
