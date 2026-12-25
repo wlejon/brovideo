@@ -270,4 +270,15 @@ bool Encoder::reconfigure(const EncoderConfig& config, std::string* err) {
     return true;
 }
 
+bool Encoder::set_bitrate(uint32_t kbps, std::string* err) {
+    if (kbps == 0) {
+        if (err) *err = "a bitrate of nothing";
+        return false;
+    }
+    if (kbps == config_.bitrate_kbps) return true;
+    if (!apply_bitrate(kbps, err)) return false;
+    config_.bitrate_kbps = kbps;
+    return true;
+}
+
 }  // namespace brovideo

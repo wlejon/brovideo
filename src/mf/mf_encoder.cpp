@@ -370,6 +370,15 @@ bool MfEncoder::apply_config(const EncoderConfig& next, std::string* err) {
     return true;
 }
 
+bool MfEncoder::set_session_bitrate(uint32_t bps, std::string* err) {
+    if (!mft_) return true;  // the session opens with it
+    HRESULT hr = codec_api_ ? S_OK : E_NOINTERFACE;
+    if (SUCCEEDED(hr)) hr = set_u32(codec_api_.Get(), CODECAPI_AVEncCommonMeanBitRate, bps);
+    if (FAILED(hr)) return fail(err, "changing the encoder's bitrate", hr);
+    set_u32(codec_api_.Get(), CODECAPI_AVEncCommonMaxBitRate, bps);
+    return true;
+}
+
 bool MfEncoder::convert_d3d11_to_nv12(void* d3d11_tex, std::string* err) {
     auto* tex = static_cast<ID3D11Texture2D*>(d3d11_tex);
     if (!tex) return fail_msg(err, "null D3D11 texture");

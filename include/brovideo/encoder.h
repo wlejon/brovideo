@@ -86,6 +86,11 @@ public:
     // when the backend cannot: the caller then makes a new encoder.
     bool reconfigure(const EncoderConfig& config, std::string* err);
 
+    // Changes only the bitrate, from the next frame on, and without a
+    // keyframe: for a network whose capacity changes all the time. False
+    // (with *err, the encoder unchanged) when the backend cannot.
+    bool set_bitrate(uint32_t kbps, std::string* err);
+
     [[nodiscard]] const EncoderConfig& config() const noexcept { return config_; }
     [[nodiscard]] virtual EncoderInfo info() const = 0;
 
@@ -97,6 +102,12 @@ protected:
                               std::string* err) = 0;
     // Called with the new config before config_ changes; false refuses it.
     virtual bool apply_config(const EncoderConfig& next, std::string* err) = 0;
+    // Called with the new bitrate before config_ changes; a backend that can
+    // change it between predicted frames overrides this.
+    virtual bool apply_bitrate(uint32_t /*kbps*/, std::string* err) {
+        if (err) *err = "this encoder changes its bitrate only with a keyframe";
+        return false;
+    }
     // A backend that keeps the last picture (its encoder input) overrides
     // both: encode_repeat_frame codes that picture again.
     [[nodiscard]] virtual bool repeats() const { return false; }

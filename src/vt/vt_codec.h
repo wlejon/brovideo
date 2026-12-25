@@ -31,6 +31,8 @@ protected:
     bool encode_frame(const Frame& frame, bool keyframe, const std::function<void()>& release, Packet& out,
                       std::string* err) override;
     bool apply_config(const EncoderConfig& next, std::string* err) override;
+    bool set_session_bitrate(uint32_t kbps, std::string* err);
+    bool apply_bitrate(uint32_t kbps, std::string* err) override { return set_session_bitrate(kbps, err); }
     bool repeats() const override { return true; }
     bool encode_repeat_frame(bool keyframe, Packet& out, std::string* err) override;
 

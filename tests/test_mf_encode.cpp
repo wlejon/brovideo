@@ -373,9 +373,18 @@ void test_reconfigure(Codec c) {
     std::printf("   noise, predicted packets: %.1f kB at 8 Mbit/s, %.1f kB at 2 Mbit/s\n", high_kb, low_kb);
     CHECK(low_kb < high_kb / 2.0);
 
+    // set_bitrate(): as much of a change, and no keyframe.
+    size_t at = pkts.size();
+    CHECK(enc->set_bitrate(8000, &err));
+    encode_run(w, h, 120, 60, true);
+    for (size_t i = at; i < pkts.size(); ++i) CHECK(!pkts[i].keyframe);
+    const double again_kb = mean_kb(pkts, at + 30, at + 60);
+    std::printf("   and %.1f kB at 8 Mbit/s again, without a keyframe\n", again_kb);
+    CHECK(again_kb > low_kb * 2.0);
+
     cfg.bitrate_kbps = 12000;
     CHECK(enc->reconfigure(cfg, &err));
-    size_t at = pkts.size();
+    at = pkts.size();
     encode_run(w, h, 3000, 30, false);
     CHECK(pkts[at].keyframe);
     {

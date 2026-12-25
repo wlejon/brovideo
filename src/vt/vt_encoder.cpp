@@ -257,6 +257,15 @@ bool VtEncoder::apply_config(const EncoderConfig& next, std::string* err) {
     return true;
 }
 
+bool VtEncoder::set_session_bitrate(uint32_t kbps, std::string* err) {
+    if (!session_) return true;  // the session opens with it
+    const int32_t bps = int32_t(std::clamp<uint64_t>(uint64_t(kbps) * 1000u, 100000u, 500000000u));
+    CFNumberRef number = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &bps);
+    const OSStatus status = VTSessionSetProperty(session_, kVTCompressionPropertyKey_AverageBitRate, number);
+    CFRelease(number);
+    return status == noErr || fail_status(err, "changing the encoder's bitrate", status);
+}
+
 bool VtEncoder::encode_frame(const Frame& frame, bool keyframe, const std::function<void()>& release, Packet& out,
                              std::string* err) {
     if (frame.width == 0 || frame.height == 0) return fail_msg(err, "frame is empty");

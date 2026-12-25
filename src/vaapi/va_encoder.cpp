@@ -141,6 +141,16 @@ protected:
         return true;
     }
 
+    bool apply_bitrate(uint32_t kbps, std::string*) override {
+        if (!display_) return true;
+        EncoderConfig next = config_;
+        next.bitrate_kbps = kbps;
+        sp_.bitrate_bps = bitrate_bps(next);
+        budget_.configure(kbps, sp_.fps);
+        rate_changed_ = sequence_changed_ = true;
+        return true;
+    }
+
 private:
     static bool fail(std::string* err, const std::string& what) {
         if (err) *err = what;
@@ -339,7 +349,11 @@ private:
 
     bool encode_picture(bool keyframe, Packet& out, std::string* err, const detail::QualityBoost* boost = nullptr) {
         VADisplay dpy = display_->get();
-        if (keyframe) index_in_gop_ = 0;
+        if (keyframe) {
+            index_in_gop_ = 0;
+            if (sequence_changed_) impl_ = make_impl(config_.codec, sp_);
+            sequence_changed_ = false;
+        }
         PictureParams pic;
         pic.keyframe = keyframe;
         pic.index_in_gop = index_in_gop_;
@@ -351,7 +365,9 @@ private:
         if (!va_check(vaBeginPicture(dpy, context_, input_), "vaBeginPicture (encode)", err)) return false;
         BufferList bufs(dpy, context_);
         bool ok = true;
-        if (keyframe) ok = impl_->add_sequence(bufs, pic, err) && add_rate_control(bufs, err);
+        if (keyframe) ok = impl_->add_sequence(bufs, pic, err);
+        if (keyframe || rate_changed_) ok = ok && add_rate_control(bufs, err);
+        rate_changed_ = false;
         // The driver forgets the regions after each picture, so a frame
         // without a boost (and every repeat) codes without them.
         if (boost && boost->qp_delta != 0 && !keyframe) ok = ok && add_roi(bufs, *boost, err);
@@ -395,6 +411,8 @@ private:
     VABufferID coded_ = VA_INVALID_ID;
     Converter vpp_;
     UploadSurface upload_;
+    bool rate_changed_ = false;     // by set_bitrate(): the next picture brings the new rate control
+    bool sequence_changed_ = false; // and the next keyframe new sequence parameters
     uint64_t index_in_gop_ = 0;
     uint64_t keyframe_count_ = 0;
     unsigned current_ = 0;

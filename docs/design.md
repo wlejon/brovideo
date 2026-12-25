@@ -66,6 +66,7 @@ class Encoder {
     bool can_repeat() const noexcept;
     void request_keyframe() noexcept;           // thread-safe; next encode is a keyframe
     bool reconfigure(const EncoderConfig&, std::string* err);  // bitrate / fps / size, not codec
+    bool set_bitrate(uint32_t kbps, std::string* err);         // without a keyframe (MF, VideoToolbox, VA-API)
     const EncoderConfig& config() const;
     virtual EncoderInfo info() const;
 };
