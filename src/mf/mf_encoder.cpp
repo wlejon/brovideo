@@ -229,6 +229,14 @@ bool MfEncoder::init_mft(IMFActivate* act, const EncoderConfig& cfg, std::string
                                                                        : eAVEncH265VProfile_Main_420_10);
         hr = mft_->SetOutputType(out_id_, out_type.Get(), 0);
         if (FAILED(hr)) return fail(err, "this encoder refuses a 10-bit HDR (BT.2020 PQ) output", hr);
+    } else if (cfg.codec == Codec::H264 && cfg.h264_profile == H264Profile::ConstrainedBaseline) {
+        // Encoders that do not know the constrained one by its name make it as
+        // Baseline: none of them has slice groups or redundant slices.
+        for (const UINT32 profile : {UINT32(eAVEncH264VProfile_ConstrainedBase), UINT32(eAVEncH264VProfile_Base)}) {
+            out_type->SetUINT32(MF_MT_VIDEO_PROFILE, profile);
+            hr = mft_->SetOutputType(out_id_, out_type.Get(), 0);
+            if (SUCCEEDED(hr)) break;
+        }
     } else {
         hr = mft_->SetOutputType(out_id_, out_type.Get(), 0);
     }
@@ -347,7 +355,7 @@ bool MfEncoder::encode_repeat_frame(bool keyframe, Packet& out, std::string* err
 
 bool MfEncoder::apply_config(const EncoderConfig& next, std::string* err) {
     if (!mft_ || next.width != config_.width || next.height != config_.height || next.fps != config_.fps ||
-        next.color != config_.color) {
+        next.color != config_.color || next.h264_profile != config_.h264_profile) {
         nv12_.clear();
         return open_session(next, err);
     }

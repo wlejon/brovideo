@@ -124,7 +124,8 @@ protected:
 
     bool apply_config(const EncoderConfig& next, std::string*) override {
         if (!display_) return true;  // nothing open yet: the first frame opens with `next`
-        if (next.width != config_.width || next.height != config_.height || next.fps != config_.fps) {
+        if (next.width != config_.width || next.height != config_.height || next.fps != config_.fps ||
+            next.h264_profile != config_.h264_profile) {
             close_session();  // new surfaces and context, opened by the next frame
             return true;
         }
@@ -210,7 +211,9 @@ private:
         const Codec codec = config_.codec;
         const NodeCaps* node = pick_node(frame);
         if (!node) return fail(err, std::string("no VA device can encode ") + codec_name(codec));
-        const CodecCaps& caps = *node->find(codec);
+        CodecCaps caps = *node->find(codec);  // with the best profile there is
+        const bool baseline = codec == Codec::H264 && config_.h264_profile == H264Profile::ConstrainedBaseline;
+        if (baseline) caps.profile = VAProfileH264ConstrainedBaseline;
         const uint32_t align = codec_alignment(codec);
         sp_.width = align_up(config_.width, 2);
         sp_.height = align_up(config_.height, 2);
@@ -232,6 +235,13 @@ private:
         if (!display_) return false;
         driver_ = node->driver;
         VADisplay dpy = display_->get();
+        if (baseline) {
+            VAConfigAttrib format{VAConfigAttribRTFormat, 0};
+            if (vaGetConfigAttributes(dpy, caps.profile, caps.entrypoint, &format, 1) != VA_STATUS_SUCCESS ||
+                !(format.value & VA_RT_FORMAT_YUV420)) {
+                return close_session(), fail(err, "this device does not encode H.264 constrained baseline");
+            }
+        }
         roi_regions_ = query_roi_regions(dpy, caps);
         budget_.configure(config_.bitrate_kbps, sp_.fps);
         debug_log("%s encoder on %s (%s): %ux%u coded %ux%u, %u fps, %u bps", codec_name(codec), node->path.c_str(),

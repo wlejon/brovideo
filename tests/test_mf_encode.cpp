@@ -493,6 +493,52 @@ void test_hdr(Codec c) {
     std::remove(path.c_str());
 }
 
+// H264Profile::ConstrainedBaseline: the parameter sets say so, and it decodes.
+void test_baseline(Codec c) {
+    if (c != Codec::H264) return;
+    check::phase("h264: constrained baseline");
+    const uint32_t w = 640, h = 360;
+    EncoderConfig ec;
+    ec.codec = c;
+    ec.width = w;
+    ec.height = h;
+    ec.fps = 30;
+    ec.bitrate_kbps = 8000;
+    ec.allow_software = false;
+    ec.h264_profile = H264Profile::ConstrainedBaseline;
+    std::string err;
+    auto enc = create_encoder(ec, &err);
+    CHECK(enc != nullptr);
+    if (!enc) {
+        std::printf("   create_encoder: %s\n", err.c_str());
+        return;
+    }
+    std::vector<Packet> pkts;
+    std::vector<uint64_t> source;
+    for (uint32_t n = 0; n < 10; ++n) {
+        const auto px = pattern(w, h, n);
+        Frame f;
+        f.width = w;
+        f.height = h;
+        f.cpu = px.data();
+        f.pts_ns = int64_t(n) * 33333333;
+        Packet pkt;
+        CHECK(enc->encode(f, false, {}, pkt, &err));
+        pkts.push_back(std::move(pkt));
+        source.push_back(n);
+    }
+    int profile = -1, constraints = 0;
+    const std::vector<uint8_t>& d = pkts.front().data;
+    for (size_t i = 0; profile < 0 && i + 5 < d.size(); ++i) {
+        if (d[i] != 0 || d[i + 1] != 0 || d[i + 2] != 1 || (d[i + 3] & 31) != 7) continue;
+        profile = d[i + 4];
+        constraints = d[i + 5];
+    }
+    std::printf("   profile_idc %d, constraints 0x%02x\n", profile, constraints);
+    CHECK_EQ(profile, 66);
+    verify_stream(c, pkts, source, w, h, "h264-baseline");
+}
+
 void test_repeat(Codec c) {
     check::phase(std::string(codec_name(c)) + ": encode_repeat");
     const uint32_t w = 1280, h = 720;
@@ -606,6 +652,7 @@ int main() {
         test_bgra_and_nv12(c);
         test_odd_dimensions(c);
         test_reconfigure(c);
+        test_baseline(c);
         test_repeat(c);
         test_timing(c);
         test_hdr(c);

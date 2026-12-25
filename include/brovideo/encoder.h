@@ -17,6 +17,11 @@ namespace brovideo {
 // colour (the encoder converts nothing). AV1 and HEVC, Media Foundation.
 enum class ColorSpace : uint8_t { Bt709 = 0, Bt2100Pq = 1 };
 
+// Which tools of H.264 a stream uses. Any: the best the encoder has (High or
+// Main). ConstrainedBaseline: what every decoder takes, and what WebRTC calls
+// agree on first (profile-level-id 42e0xx).
+enum class H264Profile : uint8_t { Any = 0, ConstrainedBaseline = 1 };
+
 // What an encoder is made for. Every encoder makes the same low-latency
 // stream: a keyframe, then predicted frames each referencing only the
 // picture before it, no B-frames, no reordering, one packet per frame out
@@ -29,6 +34,7 @@ struct EncoderConfig {
     uint32_t fps = 60;         // for rate control: bits per frame = bitrate / fps
     uint32_t bitrate_kbps = 20000;
     bool allow_software = true;  // false: a hardware encoder or none
+    H264Profile h264_profile = H264Profile::Any;  // Codec::H264 only
 };
 
 // What is encoding, for a consumer to show.

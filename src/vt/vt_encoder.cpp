@@ -202,7 +202,10 @@ bool VtEncoder::open_session(const EncoderConfig& cfg, std::string* err) {
     set_cf_int32(session_, kVTCompressionPropertyKey_MaxKeyFrameInterval, int32_t(fps_ * 10));
 
     if (cfg.codec == Codec::H264) {
-        VTSessionSetProperty(session_, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_Main_AutoLevel);
+        // (Its Baseline has no slice groups or redundant slices: it is the constrained one.)
+        VTSessionSetProperty(session_, kVTCompressionPropertyKey_ProfileLevel,
+                             cfg.h264_profile == H264Profile::ConstrainedBaseline ? kVTProfileLevel_H264_Baseline_AutoLevel
+                                                                                  : kVTProfileLevel_H264_Main_AutoLevel);
     } else if (cfg.codec == Codec::HEVC) {
         if (__builtin_available(macOS 10.13, *)) {
             VTSessionSetProperty(session_, kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_HEVC_Main_AutoLevel);
@@ -242,7 +245,8 @@ void VtEncoder::close_session() {
 }
 
 bool VtEncoder::apply_config(const EncoderConfig& next, std::string* err) {
-    if (!session_ || next.width != config_.width || next.height != config_.height || next.fps != config_.fps) {
+    if (!session_ || next.width != config_.width || next.height != config_.height || next.fps != config_.fps ||
+        next.h264_profile != config_.h264_profile) {
         nv12_.clear();
         return open_session(next, err);
     }
