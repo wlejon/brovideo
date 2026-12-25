@@ -347,6 +347,61 @@ void test_reconfigure(Codec codec) {
 // change as soft as rate control made it, for as long as the screen stays
 // still. Repeats of the kept picture sharpen it, end in near-empty packets,
 // and a repeat can be a keyframe that decodes alone.
+// H264Profile::ConstrainedBaseline: the parameter sets say so, it decodes, and
+// a new bitrate keeps to it.
+void test_baseline(Codec codec) {
+    if (codec != Codec::H264) return;
+    check::phase("h264: constrained baseline");
+    const uint32_t w = 640, h = 360;
+    std::string err;
+    EncoderConfig cfg;
+    cfg.codec = codec;
+    cfg.width = w;
+    cfg.height = h;
+    cfg.fps = 30;
+    cfg.bitrate_kbps = 8000;
+    cfg.allow_software = false;
+    cfg.h264_profile = H264Profile::ConstrainedBaseline;
+    auto enc = create_encoder(cfg, &err);
+    CHECK(enc != nullptr);
+    if (!enc) return;
+    std::vector<Packet> pkts;
+    std::vector<uint64_t> source;
+    for (uint32_t n = 0; n < 20; ++n) {
+        if (n == 10) {
+            cfg.bitrate_kbps = 4000;
+            CHECK(enc->reconfigure(cfg, &err));
+        }
+        const auto px = pattern(w, h, n);
+        Frame f;
+        f.width = w;
+        f.height = h;
+        f.cpu = px.data();
+        Packet pkt;
+        const bool ok = enc->encode(f, false, {}, pkt, &err);
+        CHECK(ok);
+        if (!ok) {
+            std::printf("   %s\n", err.c_str());
+            return;
+        }
+        if (pkt.keyframe) {
+            // profile_idc 66 with constraint_set1: Baseline without its tools for losses.
+            int profile = -1, constraints = 0;
+            for (size_t i = 0; profile < 0 && i + 5 < pkt.data.size(); ++i) {
+                if (pkt.data[i] || pkt.data[i + 1] || pkt.data[i + 2] != 1 || (pkt.data[i + 3] & 31) != 7) continue;
+                profile = pkt.data[i + 4];
+                constraints = pkt.data[i + 5];
+            }
+            std::printf("   frame %u: profile_idc %d, constraints 0x%02x\n", n, profile, constraints);
+            CHECK_EQ(profile, 66);
+            CHECK((constraints & 0x40) != 0);
+        }
+        pkts.push_back(std::move(pkt));
+        source.push_back(n);
+    }
+    verify_stream(codec, pkts, source, w, h, "h264-baseline");
+}
+
 void test_repeat(Codec codec) {
     check::phase(std::string(codec_name(codec)) + ": encode_repeat sharpens a still picture");
     const uint32_t w = 1920, h = 1080, kbps = 20000;  // broremote's default stream
@@ -643,6 +698,7 @@ int main() {
         test_bgra(c);
         test_size_change(c);
         test_reconfigure(c);
+        test_baseline(c);
         test_repeat(c);
         test_dmabuf(c);
         test_latency(c);
