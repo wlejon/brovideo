@@ -2,11 +2,13 @@ name: CI
 
 on:
   pull_request:
+  schedule:
+    - cron: "40 3 * * *"  # 03:40 UTC daily
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 # On Linux, brovideo resolves brodmabuf via cmake/bro_deps.cmake (from the head
 # of its main branch at configure) when VA-API is enabled. Hosted runners lack
