@@ -80,11 +80,16 @@ struct Pps {
     uint8_t scaling_list_8x8[2][64]{};
 };
 
+struct PicPoc {
+    int32_t top = 0, bottom = 0;
+    int32_t frame() const { return std::min(top, bottom); }
+};
+
 struct DpbEntry {
     int surface_idx = -1;
     VASurfaceID surface = VA_INVALID_SURFACE;
     uint32_t frame_num = 0, long_term_frame_idx = 0;
-    int32_t pic_num = 0, poc = 0;
+    int32_t pic_num = 0, poc = 0, top_poc = 0, bottom_poc = 0;
     bool long_term = false;
 };
 
@@ -169,6 +174,9 @@ private:
             if (err) *err = "H.264 SPS id out of range";
             return false;
         }
+        // Invalidate any prior SPS with this id before parsing so a rejected
+        // replacement (e.g. interlaced switch) never leaves stale state active.
+        sps_[s.seq_parameter_set_id].valid = false;
         if (is_high_profile(s.profile_idc)) {
             s.chroma_format_idc = r.ue();
             if (s.chroma_format_idc > 3) return false;
@@ -242,7 +250,10 @@ private:
         s.pic_width_in_mbs_minus1 = r.ue();
         s.pic_height_in_map_units_minus1 = r.ue();
         s.frame_mbs_only_flag = r.flag();
-        if (!s.frame_mbs_only_flag) s.mb_adaptive_frame_field_flag = r.flag();
+        if (r.ok() && !s.frame_mbs_only_flag) {
+            if (err) *err = "H.264 interlaced / field-coded streams (frame_mbs_only_flag=0) are not supported";
+            return false;
+        }
         s.direct_8x8_inference_flag = r.flag();
         uint32_t crop_l = 0, crop_r = 0, crop_t = 0, crop_b = 0;
         if (r.flag()) {
@@ -292,6 +303,7 @@ private:
         Pps p{};
         p.pic_parameter_set_id = r.ue();
         p.seq_parameter_set_id = r.ue();
+        if (p.pic_parameter_set_id < 256) pps_[p.pic_parameter_set_id].valid = false;
         if (p.pic_parameter_set_id >= 256 || p.seq_parameter_set_id >= 32 || !sps_[p.seq_parameter_set_id].valid) {
             if (err) *err = "H.264 PPS references invalid SPS";
             return false;
@@ -363,8 +375,8 @@ private:
         return true;
     }
 
-    int32_t compute_poc(const Sps& sps, bool idr, uint32_t nal_ref_idc, uint32_t frame_num, uint32_t poc_lsb,
-                        int32_t delta_poc_bottom, int32_t delta_poc0) {
+    PicPoc compute_poc(const Sps& sps, bool idr, uint32_t nal_ref_idc, uint32_t frame_num, uint32_t poc_lsb,
+                       int32_t delta_poc_bottom, int32_t delta_poc0, int32_t delta_poc1) {
         if (idr) {
             prev_poc_msb_ = 0;
             prev_poc_lsb_ = 0;
@@ -387,7 +399,8 @@ private:
                 prev_poc_msb_ = static_cast<int32_t>(static_cast<uint64_t>(poc_msb));
                 prev_poc_lsb_ = poc_lsb;
             }
-            return static_cast<int32_t>(static_cast<uint64_t>(std::min(top_poc, bot_poc)));
+            return {static_cast<int32_t>(static_cast<uint64_t>(top_poc)),
+                    static_cast<int32_t>(static_cast<uint64_t>(bot_poc))};
         }
         const uint32_t max_frame_num = 1u << (sps.log2_max_frame_num_minus4 + 4);
         uint32_t frame_num_offset = 0;
@@ -397,26 +410,30 @@ private:
         prev_frame_num_ = frame_num;
         prev_frame_num_offset_ = frame_num_offset;
         if (sps.pic_order_cnt_type == 2) {
-            if (idr) return 0;
+            if (idr) return {0, 0};
             const uint32_t abs_fn = frame_num_offset + frame_num;
-            return static_cast<int32_t>(nal_ref_idc ? 2u * abs_fn : 2u * abs_fn - 1u);
+            const int32_t v = static_cast<int32_t>(nal_ref_idc ? 2u * abs_fn : 2u * abs_fn - 1u);
+            return {v, v};
         }
-        // pic_order_cnt_type == 1
+        // pic_order_cnt_type == 1 (accumulate modulo 2^64 to avoid signed overflow UB)
         uint32_t abs_fn = (sps.num_ref_frames_in_pic_order_cnt_cycle != 0) ? (frame_num_offset + frame_num) : 0;
         if (nal_ref_idc == 0 && abs_fn > 0) --abs_fn;
-        int64_t expected_poc = 0;
+        uint64_t expected_poc = 0;
         if (abs_fn > 0) {
             const uint32_t cycle = (abs_fn - 1) / sps.num_ref_frames_in_pic_order_cnt_cycle;
             const uint32_t idx = (abs_fn - 1) % sps.num_ref_frames_in_pic_order_cnt_cycle;
-            int64_t delta_per_cycle = 0;
-            for (uint32_t i = 0; i < sps.num_ref_frames_in_pic_order_cnt_cycle; ++i) {
-                delta_per_cycle += int64_t(sps.offset_for_ref_frame[i]);
-            }
-            expected_poc = static_cast<int64_t>(uint64_t(cycle) * static_cast<uint64_t>(delta_per_cycle));
-            for (uint32_t i = 0; i <= idx; ++i) expected_poc += int64_t(sps.offset_for_ref_frame[i]);
+            uint64_t delta_per_cycle = 0;
+            for (uint32_t i = 0; i < sps.num_ref_frames_in_pic_order_cnt_cycle; ++i)
+                delta_per_cycle += static_cast<uint64_t>(int64_t(sps.offset_for_ref_frame[i]));
+            expected_poc = uint64_t(cycle) * delta_per_cycle;
+            for (uint32_t i = 0; i <= idx; ++i)
+                expected_poc += static_cast<uint64_t>(int64_t(sps.offset_for_ref_frame[i]));
         }
-        if (nal_ref_idc == 0) expected_poc += int64_t(sps.offset_for_non_ref_pic);
-        return static_cast<int32_t>(static_cast<uint64_t>(expected_poc + int64_t(delta_poc0)));
+        if (nal_ref_idc == 0) expected_poc += static_cast<uint64_t>(int64_t(sps.offset_for_non_ref_pic));
+        const uint64_t top_poc = expected_poc + static_cast<uint64_t>(int64_t(delta_poc0));
+        const uint64_t bot_poc = top_poc + static_cast<uint64_t>(int64_t(sps.offset_for_top_to_bottom_field)) +
+                                 static_cast<uint64_t>(int64_t(delta_poc1));
+        return {static_cast<int32_t>(top_poc), static_cast<int32_t>(bot_poc)};
     }
 
     void update_pic_nums(uint32_t curr_frame_num, uint32_t max_frame_num) {
@@ -434,8 +451,8 @@ private:
         p.picture_id = e.surface;
         p.frame_idx = e.long_term ? e.long_term_frame_idx : e.frame_num;
         p.flags = e.long_term ? VA_PICTURE_H264_LONG_TERM_REFERENCE : VA_PICTURE_H264_SHORT_TERM_REFERENCE;
-        p.TopFieldOrderCnt = e.poc;
-        p.BottomFieldOrderCnt = e.poc;
+        p.TopFieldOrderCnt = e.top_poc;
+        p.BottomFieldOrderCnt = e.bottom_poc;
         return p;
     }
 
@@ -525,21 +542,14 @@ private:
     }
 
     void mark_dpb(const Sps& sps, bool idr, bool long_term_ref_flag, bool adaptive_marking,
-                  const std::vector<MmcoOp>& mmcos, uint32_t curr_frame_num, int32_t& curr_poc, int surf_idx,
+                  const std::vector<MmcoOp>& mmcos, uint32_t curr_frame_num, PicPoc& curr_poc, int surf_idx,
                   VASurfaceID surf) {
         if (idr) {
             clear_dpb();
             session_->ref_surface(surf_idx);
-            DpbEntry e{};
-            e.surface_idx = surf_idx;
-            e.surface = surf;
-            e.frame_num = curr_frame_num;
-            e.pic_num = int32_t(curr_frame_num);
-            e.poc = curr_poc;
-            e.long_term = long_term_ref_flag;
-            e.long_term_frame_idx = 0;
             max_long_term_frame_idx_ = long_term_ref_flag ? 0 : -1;
-            dpb_.push_back(e);
+            dpb_.push_back(DpbEntry{surf_idx, surf, curr_frame_num, 0, int32_t(curr_frame_num), curr_poc.frame(),
+                                    curr_poc.top, curr_poc.bottom, long_term_ref_flag});
             return;
         }
         bool curr_marked_lt = false;
@@ -592,11 +602,14 @@ private:
                 } else if (m.op == 5) {
                     clear_dpb();
                     max_long_term_frame_idx_ = -1;
-                    prev_poc_msb_ = 0;
-                    prev_poc_lsb_ = 0;
+                    curr_frame_num = 0;
                     prev_frame_num_ = 0;
                     prev_frame_num_offset_ = 0;
-                    curr_poc = 0;
+                    const uint32_t base_poc = static_cast<uint32_t>(curr_poc.frame());
+                    curr_poc.top = static_cast<int32_t>(static_cast<uint32_t>(curr_poc.top) - base_poc);
+                    curr_poc.bottom = static_cast<int32_t>(static_cast<uint32_t>(curr_poc.bottom) - base_poc);
+                    prev_poc_msb_ = 0;
+                    prev_poc_lsb_ = static_cast<uint32_t>(curr_poc.top);
                 } else if (m.op == 6) {
                     for (auto it = dpb_.begin(); it != dpb_.end(); ++it) {
                         if (it->long_term && it->long_term_frame_idx == m.val1) {
@@ -623,15 +636,8 @@ private:
             dpb_.erase(oldest);
         }
         session_->ref_surface(surf_idx);
-        DpbEntry e{};
-        e.surface_idx = surf_idx;
-        e.surface = surf;
-        e.frame_num = curr_frame_num;
-        e.pic_num = int32_t(curr_frame_num);
-        e.poc = curr_poc;
-        e.long_term = curr_marked_lt;
-        e.long_term_frame_idx = curr_lt_idx;
-        dpb_.push_back(e);
+        dpb_.push_back(DpbEntry{surf_idx, surf, curr_frame_num, curr_lt_idx, int32_t(curr_frame_num), curr_poc.frame(),
+                                curr_poc.top, curr_poc.bottom, curr_marked_lt});
     }
 
     bool decode_slices(const std::vector<std::span<const uint8_t>>& slice_nals, DecodedUnit& out, std::string* err) {
@@ -643,7 +649,7 @@ private:
         const Sps* sps = nullptr;
         const Pps* pps = nullptr;
         uint32_t pic_frame_num = 0;
-        int32_t pic_poc = 0;
+        PicPoc pic_poc{};
         uint32_t pic_nal_ref_idc = 0;
         bool pic_idr = false;
         bool pic_lt_ref_flag = false;
@@ -681,22 +687,19 @@ private:
             }
             if (cur_sps.separate_colour_plane_flag) r.u(2);
             const uint32_t frame_num = r.u(cur_sps.log2_max_frame_num_minus4 + 4);
-            bool field_pic_flag = false;
             if (!cur_sps.frame_mbs_only_flag) {
-                field_pic_flag = r.flag();
-                if (field_pic_flag) r.flag();  // bottom_field_flag
+                if (err) *err = "H.264 interlaced / field-coded streams are not supported";
+                return false;
             }
             if (idr) r.ue();  // idr_pic_id
             uint32_t poc_lsb = 0;
-            int32_t delta_poc_bottom = 0, delta_poc0 = 0;
+            int32_t delta_poc_bottom = 0, delta_poc0 = 0, delta_poc1 = 0;
             if (cur_sps.pic_order_cnt_type == 0) {
                 poc_lsb = r.u(cur_sps.log2_max_pic_order_cnt_lsb_minus4 + 4);
-                if (cur_pps.bottom_field_pic_order_in_frame_present_flag && !field_pic_flag) {
-                    delta_poc_bottom = r.se();
-                }
+                if (cur_pps.bottom_field_pic_order_in_frame_present_flag) delta_poc_bottom = r.se();
             } else if (cur_sps.pic_order_cnt_type == 1 && !cur_sps.delta_pic_order_always_zero_flag) {
                 delta_poc0 = r.se();
-                if (cur_pps.bottom_field_pic_order_in_frame_present_flag && !field_pic_flag) r.se();
+                if (cur_pps.bottom_field_pic_order_in_frame_present_flag) delta_poc1 = r.se();
             }
             if (cur_pps.redundant_pic_cnt_present_flag) r.ue();
             uint8_t direct_spatial_mv_pred_flag = 0;
@@ -860,7 +863,8 @@ private:
                 pic_lt_ref_flag = lt_ref_flag;
                 pic_adaptive_marking = adaptive_marking;
                 pic_mmcos = std::move(mmcos);
-                pic_poc = compute_poc(*sps, idr, nal_ref_idc, frame_num, poc_lsb, delta_poc_bottom, delta_poc0);
+                pic_poc = compute_poc(*sps, idr, nal_ref_idc, frame_num, poc_lsb, delta_poc_bottom, delta_poc0,
+                                      delta_poc1);
                 if (idr) clear_dpb();
                 update_pic_nums(frame_num, 1u << (sps->log2_max_frame_num_minus4 + 4));
             }
@@ -873,7 +877,7 @@ private:
                                  sp.RefPicList0);
                 for (auto& ref : sp.RefPicList1) ref = invalid_pic();
             } else {
-                build_ref_lists_b(pic_poc, num_l0 + 1, num_l1 + 1, sp.RefPicList0, sp.RefPicList1);
+                build_ref_lists_b(pic_poc.frame(), num_l0 + 1, num_l1 + 1, sp.RefPicList0, sp.RefPicList1);
             }
             slices.push_back(ParsedSlice{sp, nal});
         }
@@ -899,8 +903,8 @@ private:
         pp.CurrPic.picture_id = target;
         pp.CurrPic.frame_idx = pic_frame_num;
         pp.CurrPic.flags = 0;
-        pp.CurrPic.TopFieldOrderCnt = pic_poc;
-        pp.CurrPic.BottomFieldOrderCnt = pic_poc;
+        pp.CurrPic.TopFieldOrderCnt = pic_poc.top;
+        pp.CurrPic.BottomFieldOrderCnt = pic_poc.bottom;
         for (size_t i = 0; i < 16; ++i) {
             pp.ReferenceFrames[i] = (i < dpb_.size()) ? to_va_pic(dpb_[i]) : invalid_pic();
         }

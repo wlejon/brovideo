@@ -211,6 +211,40 @@ void fuzz_va_parsers() {
         CHECK(!r_hevc_align.ok());
     }
 
+    // 1b. H.264 interlaced / field-coded SPS (frame_mbs_only_flag=0) must be rejected explicitly.
+    {
+        // Minimal Annex-B Baseline SPS (profile_idc=66, level=30, sps_id=0,
+        // log2_max_frame_num_minus4=0, poc_type=0, log2_max_poc_lsb_minus4=0,
+        // max_num_ref_frames=1, gaps=0, pic_w_mbs_minus1=1, pic_h_map_units_minus1=1):
+        // After profile/constraint/level (0x42, 0x00, 0x1e):
+        //   ue(0)=1, ue(0)=1, ue(0)=1, ue(0)=1, ue(1)=010, flag(0)=0, ue(1)=010, ue(1)=010
+        //   -> bits: 1111 010 0 010 010 (14 bits)
+        //   Progressive: frame_mbs_only_flag=1, direct_8x8=0, crop=0, vui=0, rbsp_stop=1
+        //     bits: 11110100 01001010 00100000 -> 0xF4, 0x4A, 0x20
+        //   Interlaced:  frame_mbs_only_flag=0, mbaff=0, direct_8x8=0, crop=0, vui=0, rbsp_stop=1
+        //     bits: 11110100 01001000 00010000 -> 0xF4, 0x48, 0x10
+        const uint8_t interlaced_sps[] = {0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1e, 0xf4, 0x48, 0x10};
+        const uint8_t progressive_sps[] = {0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1e, 0xf4, 0x4a, 0x20};
+        // Minimal PPS (pps_id=0, sps_id=0, entropy=0, pic_order_present=0, slice_groups=0,
+        // l0=0, l1=0, weighted=0, bipred=0, qp=0, qs=0, chroma_qp=0, deblock=0, cip=0, red=0, stop=1)
+        const uint8_t pps0[] = {0x00, 0x00, 0x00, 0x01, 0x68, 0xce, 0x38, 0x80};
+        auto dec = vaapi::make_h264_decoder();
+        MockDecodeSession session;
+        vaapi::DecodedUnit unit;
+        std::string err;
+        // Progressive SPS + PPS parse cleanly.
+        CHECK(dec->decode_packet(progressive_sps, session, unit, &err));
+        CHECK(!unit.has_output);
+        CHECK(dec->decode_packet(pps0, session, unit, &err));
+        // Replacing sps_id=0 with an interlaced SPS must fail AND invalidate stale sps_[0].
+        err.clear();
+        CHECK(!dec->decode_packet(interlaced_sps, session, unit, &err));
+        CHECK(err.find("interlaced") != std::string::npos);
+        err.clear();
+        CHECK(!dec->decode_packet(pps0, session, unit, &err));
+        dec->reset();
+    }
+
     // 2. Mutated real fixtures + random NAL/OBU fuzzing across H.264, HEVC, AV1 parsers.
     auto run_codec_fuzz = [](std::unique_ptr<vaapi::DecodeCodec> codec, const std::vector<uint8_t>& seed,
                              bool annexb, uint64_t seed_rng) {
